@@ -37,11 +37,19 @@ class OtaService {
       if (m['ota'] == 'ack') acked = (m['off'] as num).toInt();
     });
 
-    Future<Map<String, dynamic>> expect(bool Function(Map<String, dynamic>) ok, Duration t) =>
-        events.stream.firstWhere((m) => ok(m) || m['ota'] == 'error').timeout(t).then((m) {
-          if (m['ota'] == 'error') throw OtaException(_msg('${m['msg']}'));
-          return m;
-        });
+    // Created before the write that triggers the answer, so the answer is never
+    // missed. ignore() keeps a future that is never awaited (the write failed)
+    // from surfacing as an unhandled error.
+    Future<Map<String, dynamic>> expect(bool Function(Map<String, dynamic>) ok, Duration t) {
+      final f = events.stream.firstWhere((m) => ok(m) || m['ota'] == 'error').timeout(t).then((m) {
+        if (m['ota'] == 'error') throw OtaException(_msg('${m['msg']}'));
+        return m;
+      });
+      f.ignore();
+      return f;
+    }
+
+    var finished = false;
 
     // Acks are counted as they arrive, so one that came early is never missed.
     String? failed;
@@ -82,9 +90,16 @@ class OtaService {
       final ok = expect((m) => m['ota'] == 'ok', const Duration(seconds: 30));
       await link.write(LcUuids.otaCtrl, Protocol.encode(Protocol.otaEnd()));
       await ok;
+      finished = true;
     } on TimeoutException {
       throw OtaException('The light stopped answering. It keeps its current firmware. Try again closer to it.');
     } finally {
+      if (!finished && failed == null) {
+        // Free the light's OTA slot, so the next try is not refused as "busy"
+        try {
+          await link.write(LcUuids.otaCtrl, Protocol.encode(Protocol.otaAbort()));
+        } catch (_) {}
+      }
       await ackSub.cancel();
       await errSub.cancel();
       await sub.cancel();

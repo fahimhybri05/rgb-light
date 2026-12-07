@@ -110,17 +110,15 @@ class AppStore extends ChangeNotifier {
     _changed();
   }
 
-  /// Remember what the device reported, without a save storm: only on change.
+  /// Remember what the device reported. Saves only when something changed,
+  /// because this runs on every state notify.
   void noteDevice(String id, {String? name, String? mac, LightConfig? config, int? rgb}) {
     final l = lightById(id);
     if (l == null) return;
     final n = l.copyWith(name: name, mac: mac, config: config, lastRgb: rgb);
-    if (n.name == l.name &&
-        n.mac == l.mac &&
-        n.lastRgb == l.lastRgb &&
-        identical(config, null)) {
-      return;
-    }
+    final sameConfig = config == null ||
+        (l.config != null && jsonEncode(l.config!.toJson()) == jsonEncode(config.toJson()));
+    if (n.name == l.name && n.mac == l.mac && n.lastRgb == l.lastRgb && sameConfig) return;
     lights[lights.indexOf(l)] = n;
     _changed();
   }

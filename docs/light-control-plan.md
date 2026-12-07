@@ -27,7 +27,7 @@ Next: run the hardware checklist in [testing.md](testing.md).
 
 ## Context
 
-Today the ESP32-C3 light ([esp_32.ino](../esp_32.ino), documented in [docs/firmware.md](firmware.md)) is controlled through its own Wi-Fi access point and a web page. Each light is a separate network, so one phone can talk to only one light at a time, and the clock is lost on every power cut.
+Today the ESP32-C3 light ([esp_32.ino](../esp_32.ino), documented in [firmware-wifi.md](firmware-wifi.md)) is controlled through its own Wi-Fi access point and a web page. Each light is a separate network, so one phone can talk to only one light at a time, and the clock is lost on every power cut.
 
 The goal is a phone app, **Light Control** (Flutter, Android + iOS), that controls **many lights at once over Bluetooth Low Energy**. The firmware moves to **BLE only**: Wi-Fi, the web server and the HTML page are removed. Every existing light feature is kept: color, brightness, power, mix, 4 presets, schedule, clock, and the light wave (daylight curve + breathing pulse). New features:
 

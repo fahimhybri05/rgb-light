@@ -67,7 +67,10 @@ class ConnectionManager extends ChangeNotifier {
   Future<void> _tryConnect(String id) async {
     final c = of(id);
     if (c.status != LinkStatus.offline || !_active) return;
-    if (_busyLinks >= maxLinks) return;
+    if (_busyLinks >= maxLinks) {
+      _scheduleRetry(id); // a slot may free up later
+      return;
+    }
     try {
       await c.connect();
     } catch (_) {

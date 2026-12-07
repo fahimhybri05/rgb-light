@@ -67,6 +67,9 @@ class LightConnection extends ChangeNotifier {
     } catch (e) {
       problem = _describe(e);
       await _teardown();
+      try {
+        await link.disconnect(); // don't leave the OS link up behind an "offline" light
+      } catch (_) {}
       _set(LinkStatus.offline);
       rethrow;
     }
