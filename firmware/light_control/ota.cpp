@@ -1,0 +1,134 @@
+#include "ota.h"
+#include <NimBLEDevice.h>
+#include <ArduinoJson.h>
+#include <Update.h>
+#include <SHA2Builder.h>
+#include <esp_ota_ops.h>
+
+// Runs in the BLE host task (the write callbacks): the image goes to flash as it
+// arrives, without a copy in RAM.
+static NimBLECharacteristic* ctrl;
+static bool     running   = false;
+static uint16_t otaConn   = 0;
+static uint32_t total     = 0;
+static uint32_t received  = 0;
+static uint32_t lastAck   = 0;
+static uint32_t restartAt = 0;
+static char     wantSha[65];
+static SHA256Builder sha;
+
+const uint32_t ACK_EVERY = 16384;
+
+static void send(const char* json, uint16_t conn) {
+  ctrl->notify((const uint8_t*)json, strlen(json), conn);
+}
+
+static void fail(const char* msg, uint16_t conn) {
+  if (running) Update.abort();
+  running = false;
+  char buf[64];
+  snprintf(buf, sizeof(buf), "{\"ota\":\"error\",\"msg\":\"%s\"}", msg);
+  send(buf, conn);
+  Serial.printf("OTA error: %s\n", msg);
+}
+
+void otaBegin(NimBLECharacteristic* c) { ctrl = c; }
+
+void otaControl(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu) {
+  JsonDocument d;
+  if (deserializeJson(d, data, len)) return;
+  const char* op = d["op"] | "";
+
+  if (!strcmp(op, "begin")) {
+    if (running) {
+      fail("busy", conn);
+      return;
+    }
+    uint32_t size = d["size"] | 0;
+    const char* s = d["sha256"] | "";
+    const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
+    if (!next || size == 0 || size > next->size) {
+      fail("too big", conn);
+      return;
+    }
+    if (strlen(s) != 64 || !Update.begin(size)) {
+      fail("begin failed", conn);
+      return;
+    }
+    strlcpy(wantSha, s, sizeof(wantSha));
+    sha.begin();
+    running  = true;
+    otaConn  = conn;
+    total    = size;
+    received = 0;
+    lastAck  = 0;
+    char buf[48];
+    snprintf(buf, sizeof(buf), "{\"ota\":\"ready\",\"chunk\":%u}", mtu > 7 ? mtu - 7 : 16);
+    send(buf, conn);
+    Serial.printf("OTA begin: %lu bytes, version %s\n", (unsigned long)size, d["ver"] | "?");
+
+  } else if (!strcmp(op, "end")) {
+    if (!running || conn != otaConn) return;
+    if (received != total) {
+      fail("end failed", conn);
+      return;
+    }
+    sha.calculate();
+    if (strcasecmp(sha.toString().c_str(), wantSha) != 0) {
+      fail("sha mismatch", conn);
+      return;
+    }
+    if (!Update.end(true)) {
+      fail("end failed", conn);
+      return;
+    }
+    running = false;
+    send("{\"ota\":\"ok\"}", conn);
+    Serial.println("OTA done, restarting");
+    restartAt = millis() + 500;
+
+  } else if (!strcmp(op, "abort")) {
+    if (running && conn == otaConn) fail("aborted", conn);
+  }
+}
+
+// Packet: uint32 little-endian offset, then the data
+void otaData(const uint8_t* data, size_t len, uint16_t conn) {
+  if (!running || conn != otaConn || len < 5) return;
+  uint32_t off = data[0] | (data[1] << 8) | (data[2] << 16) | ((uint32_t)data[3] << 24);
+  if (off != received) {
+    fail("bad offset", conn);
+    return;
+  }
+  size_t n = len - 4;
+  if (received + n > total || Update.write((uint8_t*)data + 4, n) != n) {
+    fail("write failed", conn);
+    return;
+  }
+  sha.add(data + 4, n);
+  received += n;
+  if (received - lastAck >= ACK_EVERY || received == total) {
+    lastAck = received;
+    char buf[40];
+    snprintf(buf, sizeof(buf), "{\"ota\":\"ack\",\"off\":%lu}", (unsigned long)received);
+    send(buf, conn);
+  }
+}
+
+void otaDisconnected(uint16_t conn) {
+  if (running && conn == otaConn) {
+    Update.abort();
+    running = false;
+    Serial.println("OTA error: disconnected");
+  }
+}
+
+void otaTick() {
+  if (restartAt && (int32_t)(millis() - restartAt) >= 0) ESP.restart();
+}
+
+// With rollback enabled in the bootloader, a new image that never gets here is
+// replaced by the previous one at the next boot. Harmless when rollback is off.
+void otaMarkValid() {
+  esp_ota_mark_app_valid_cancel_rollback();
+}

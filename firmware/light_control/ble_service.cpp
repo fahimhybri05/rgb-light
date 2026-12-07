@@ -1,0 +1,231 @@
+#include "ble_service.h"
+#include "config.h"
+#include "light.h"
+#include "clock_wave.h"
+#include "commands.h"
+#include "ota.h"
+#include <NimBLEDevice.h>
+#include <ArduinoJson.h>
+
+static NimBLEServer* server;
+static NimBLECharacteristic *chState, *chCommand, *chConfig, *chInfo, *chOtaCtrl, *chOtaData;
+
+// Commands are written by the BLE host task; loop() runs them, so the light's
+// state is only ever changed from one task.
+struct Cmd {
+  uint16_t conn;
+  uint16_t len;
+  char data[512];
+};
+static QueueHandle_t cmdQueue;
+
+static volatile bool stateFlag = false, waveFlag = false, nameFlag = false;
+static uint32_t lastNotify = 0, lastWaveNotify = 0;
+static uint16_t seq = 0;
+static uint8_t lastWb = 255;
+
+void bleStateChanged() { stateFlag = true; }
+void bleWaveChanged()  { waveFlag = true; }
+void bleNameChanged()  { nameFlag = true; }
+
+uint8_t bleConnCount() { return server ? server->getConnectedCount() : 0; }
+
+String bleMac() { return String(NimBLEDevice::getAddress().toString().c_str()); }
+
+void bleDeleteAllBonds() { NimBLEDevice::deleteAllBonds(); }
+
+// ---------- Advertising ----------
+// Advertising packet: flags (3 bytes) + 128-bit service UUID (18) + manufacturer
+// data (10) = 31 bytes, the maximum. The name goes in the scan response.
+static void updateAdvertising() {
+  NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+  char h[7];
+  effHex(h, st.r, st.g, st.b, st.chOn);
+  uint32_t c = strtoul(h, nullptr, 16);
+  uint8_t m[8] = {(uint8_t)(MFR_COMPANY_ID & 0xFF), (uint8_t)(MFR_COMPANY_ID >> 8), PROTO_VERSION,
+                  st.on, (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c, brightNowPct()};
+  NimBLEAdvertisementData ad;
+  ad.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+  ad.addServiceUUID(NimBLEUUID(UUID_SERVICE));
+  ad.setManufacturerData(m, sizeof(m));
+  adv->setAdvertisementData(ad);
+  NimBLEAdvertisementData sr;
+  sr.setName(deviceName);
+  adv->setScanResponseData(sr);
+}
+
+// Keep advertising while a slot is free, so another phone can connect too
+static void advertiseIfFree() {
+  if (bleConnCount() < CONFIG_BT_NIMBLE_MAX_CONNECTIONS && !NimBLEDevice::getAdvertising()->isAdvertising()) {
+    NimBLEDevice::startAdvertising();
+  }
+}
+
+// ---------- Callbacks ----------
+class ServerCB : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer* s, NimBLEConnInfo& ci) override {
+    Serial.printf("[%lus] connected %s\n", millis() / 1000, ci.getAddress().toString().c_str());
+    advertiseIfFree();
+  }
+  void onDisconnect(NimBLEServer* s, NimBLEConnInfo& ci, int reason) override {
+    Serial.printf("[%lus] disconnected %s (reason %d)\n", millis() / 1000,
+                  ci.getAddress().toString().c_str(), reason);
+    otaDisconnected(ci.getConnHandle());
+    advertiseIfFree();
+  }
+  uint32_t onPassKeyDisplay() override {
+    return passkey;
+  }
+  void onAuthenticationComplete(NimBLEConnInfo& ci) override {
+    if (!ci.isEncrypted() || !ci.isAuthenticated()) {
+      Serial.printf("Pairing failed with %s\n", ci.getAddress().toString().c_str());
+      server->disconnect(ci.getConnHandle());
+      return;
+    }
+    Serial.printf("Paired with %s\n", ci.getAddress().toString().c_str());
+  }
+};
+
+class CommandCB : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& ci) override {
+    NimBLEAttValue v = c->getValue();
+    static Cmd cmd;                    // host task only: one at a time
+    cmd.conn = ci.getConnHandle();
+    cmd.len  = min((size_t)v.length(), sizeof(cmd.data));
+    memcpy(cmd.data, v.data(), cmd.len);
+    if (xQueueSend(cmdQueue, &cmd, 0) != pdTRUE) {
+      static const char busy[] = "{\"err\":\"busy\"}";
+      chState->notify((const uint8_t*)busy, sizeof(busy) - 1, ci.getConnHandle());
+    }
+  }
+};
+
+// info is built when read: uptime and heap change all the time
+class InfoCB : public NimBLECharacteristicCallbacks {
+  void onRead(NimBLECharacteristic* c, NimBLEConnInfo& ci) override {
+    char buf[320];
+    size_t n = buildInfo(buf, sizeof(buf));
+    c->setValue((const uint8_t*)buf, n);
+  }
+};
+
+class OtaCtrlCB : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& ci) override {
+    NimBLEAttValue v = c->getValue();
+    otaControl(v.data(), v.length(), ci.getConnHandle(), ci.getMTU());
+  }
+};
+
+class OtaDataCB : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& ci) override {
+    NimBLEAttValue v = c->getValue();
+    otaData(v.data(), v.length(), ci.getConnHandle());
+  }
+};
+
+// ---------- Setup ----------
+void bleBegin() {
+  cmdQueue = xQueueCreate(4, sizeof(Cmd));
+  NimBLEDevice::init("");
+  loadIdentity();                      // the default name needs the BLE MAC
+  NimBLEDevice::setDeviceName(deviceName);
+  NimBLEDevice::setPower(LC_TX_DBM);
+  NimBLEDevice::setMTU(517);
+  // Bonding, MITM protection (passkey) and Secure Connections
+  NimBLEDevice::setSecurityAuth(true, true, true);
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+  NimBLEDevice::setSecurityPasskey(passkey);
+
+  server = NimBLEDevice::createServer();
+  server->setCallbacks(new ServerCB());
+  server->advertiseOnDisconnect(true);
+
+  const uint32_t R  = NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::READ_AUTHEN;
+  const uint32_t W  = NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::WRITE_AUTHEN;
+  const uint32_t WN = NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC | NIMBLE_PROPERTY::WRITE_AUTHEN;
+
+  NimBLEService* svc = server->createService(UUID_SERVICE);
+  chState   = svc->createCharacteristic(UUID_STATE, R | NIMBLE_PROPERTY::NOTIFY, 512);
+  chCommand = svc->createCharacteristic(UUID_COMMAND, W, 512);
+  chConfig  = svc->createCharacteristic(UUID_CONFIG, R, 512);
+  chInfo    = svc->createCharacteristic(UUID_INFO, R, 320);
+  chOtaCtrl = svc->createCharacteristic(UUID_OTA_CTRL, W | NIMBLE_PROPERTY::NOTIFY, 160);
+  chOtaData = svc->createCharacteristic(UUID_OTA_DATA, WN, 512);
+  chCommand->setCallbacks(new CommandCB());
+  chInfo->setCallbacks(new InfoCB());
+  chOtaCtrl->setCallbacks(new OtaCtrlCB());
+  chOtaData->setCallbacks(new OtaDataCB());
+  otaBegin(chOtaCtrl);
+  svc->start();
+
+  stateFlag = true;                    // fill state/config before the first read
+  bleTick();
+  updateAdvertising();
+  NimBLEDevice::getAdvertising()->enableScanResponse(true);
+  NimBLEDevice::startAdvertising();
+  Serial.printf("BLE \"%s\" advertising, MAC %s, passkey %06lu\n", deviceName,
+                bleMac().c_str(), (unsigned long)passkey);
+}
+
+// A new passkey: every other phone must pair again with it
+void blePinChanged(uint16_t keepConn) {
+  NimBLEDevice::setSecurityPasskey(passkey);
+  NimBLEConnInfo keep = server->getPeerInfoByHandle(keepConn);
+  NimBLEAddress keepAddr = keep.getIdAddress();
+  for (int i = NimBLEDevice::getNumBonds() - 1; i >= 0; i--) {
+    NimBLEAddress a = NimBLEDevice::getBondedAddress(i);
+    if (!(a == keepAddr)) NimBLEDevice::deleteBond(a);
+  }
+  for (uint16_t h : server->getPeerDevices()) {
+    if (h != keepConn) server->disconnect(h);
+  }
+}
+
+// ---------- Loop ----------
+static void notifyError(const char* err, const char* op, uint16_t conn) {
+  char buf[96];
+  int n = snprintf(buf, sizeof(buf), "{\"err\":\"%s\",\"op\":\"%.32s\"}", err, op ? op : "");
+  chState->notify((const uint8_t*)buf, n, conn);
+  Serial.printf("Command error: %s (%s)\n", err, op ? op : "");
+}
+
+static void runQueued() {
+  Cmd cmd;
+  while (xQueueReceive(cmdQueue, &cmd, 0) == pdTRUE) {
+    JsonDocument doc;
+    if (deserializeJson(doc, cmd.data, cmd.len) || !doc.is<JsonObject>()) {
+      notifyError("bad json", "", cmd.conn);
+      continue;
+    }
+    JsonObjectConst o = doc.as<JsonObjectConst>();
+    const char* err = runCommand(o, cmd.conn);
+    if (err) notifyError(err, o["op"] | "", cmd.conn);
+  }
+}
+
+void bleTick() {
+  runQueued();
+  uint32_t now = millis();
+  if (nameFlag) {
+    nameFlag = false;
+    NimBLEDevice::setDeviceName(deviceName);
+    stateFlag = true;
+  }
+  if (waveFlag && !stateFlag && now - lastWaveNotify >= WAVE_NOTIFY_MS) {
+    waveFlag = false;
+    if (brightNowPct() != lastWb) stateFlag = true;   // the wave moved the brightness shown
+    lastWaveNotify = now;
+  }
+  if (stateFlag && now - lastNotify >= NOTIFY_MIN_MS) {
+    stateFlag = false;
+    lastNotify = now;
+    lastWb = brightNowPct();
+    char buf[512];
+    size_t n = buildState(buf, sizeof(buf), ++seq);
+    chState->setValue((const uint8_t*)buf, n);
+    chState->notify();
+    n = buildConfig(buf, sizeof(buf));
+    chConfig->setValue((const uint8_t*)buf, n);
+    updateAdvertising();
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "additionalFiles": "../..,../..,../..,../..,../..,../..,../..,../..,../..,../..,../..",
+  "compiler.optimization_flags": "-Os",
+  "customBuildProperties": "",
+  "fqbn": "esp32:esp32:esp32c3:PartitionScheme=min_spiffs,CDCOnBoot=cdc",
+  "hardwareFolders": "/home/fahim/.arduino15/packages/esp32/hardware/esp32/4.0.0,/home/fahim/.arduino15/packages/esp32/hardware/esp32/4.0.0",
+  "otherLibrariesFolders": "/home/fahim/Arduino/libraries",
+  "sketchLocation": "/var/www/html/rgb-light/firmware/light_control"
+}
