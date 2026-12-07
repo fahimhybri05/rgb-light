@@ -23,7 +23,7 @@ const uint16_t PWM_MAX  = 4095;
 // SuperMini: GPIO9 is the BOOT button (LOW when pressed), GPIO8 the onboard LED (LOW = on)
 const uint8_t PIN_BOOT_BTN  = 9;
 const uint8_t PIN_BOARD_LED = 8;
-const uint32_t FACTORY_HOLD_MS = 5000;   // hold BOOT this long after power-up to reset
+const uint32_t FACTORY_HOLD_MS = 8000;   // hold BOOT this long while running to reset
 
 // ---------- BLE ----------
 #define UUID_SERVICE  "4c430001-f8b6-4b18-8302-fd5fe540b5b4"
