@@ -1,0 +1,165 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../ble/light_connection.dart';
+import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
+
+/// A flat panel with an optional title. Panels never glow; only lights do.
+class Panel extends StatelessWidget {
+  final String? title;
+  final Widget? trailing;
+  final Widget child;
+  final EdgeInsets padding;
+
+  const Panel({super.key, this.title, this.trailing, required this.child, this.padding = const EdgeInsets.all(Lc.s4)});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(color: Lc.twilight, borderRadius: BorderRadius.circular(Lc.rPanel)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title != null) ...[
+            Row(children: [
+              Expanded(child: Text(title!, style: LcText.heading)),
+              ?trailing,
+            ]),
+            const SizedBox(height: Lc.s3),
+          ],
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+/// A row with a label, optional detail and a switch: the whole row is the target.
+class SwitchRow extends StatelessWidget {
+  final String label;
+  final String? detail;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final Color? activeColor;
+
+  const SwitchRow({super.key, required this.label, this.detail, required this.value, this.onChanged, this.activeColor});
+
+  @override
+  Widget build(BuildContext context) {
+    return MergeSemantics(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(Lc.rControl),
+        onTap: onChanged == null ? null : () => onChanged!(!value),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: Lc.touch),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: LcText.body),
+                    if (detail != null) Text(detail!, style: LcText.small),
+                  ],
+                ),
+              ),
+              Switch(
+                value: value,
+                onChanged: onChanged,
+                activeTrackColor: activeColor,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A short status line for a link: shown on tiles and the detail header.
+String statusText(LinkStatus s) => switch (s) {
+      LinkStatus.offline => 'Out of reach',
+      LinkStatus.connecting => 'Connecting',
+      LinkStatus.pairing => 'Pairing',
+      LinkStatus.online => 'Connected',
+    };
+
+void toast(BuildContext context, String msg) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(msg)));
+}
+
+/// Ask before something that can't be undone. The confirm button names the action.
+Future<bool> confirm(BuildContext context, {required String title, required String body, required String action, bool destructive = false}) async {
+  final r = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: Text(body),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        FilledButton(
+          style: destructive ? FilledButton.styleFrom(backgroundColor: Lc.ember, foregroundColor: Lc.dusk) : null,
+          onPressed: () => Navigator.pop(c, true),
+          child: Text(action),
+        ),
+      ],
+    ),
+  );
+  return r ?? false;
+}
+
+/// Ask for a line of text (names). Returns null when cancelled.
+Future<String?> askText(BuildContext context, {required String title, required String label, String initial = '', required String action, int maxLength = 20}) {
+  final ctl = TextEditingController(text: initial);
+  return showDialog<String>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: TextField(
+        controller: ctl,
+        autofocus: true,
+        maxLength: maxLength,
+        style: LcText.body,
+        decoration: InputDecoration(labelText: label),
+        onSubmitted: (v) => Navigator.pop(c, v.trim()),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: Text(action)),
+      ],
+    ),
+  );
+}
+
+/// Empty screens point to the next step.
+class EmptyState extends StatelessWidget {
+  final String title;
+  final String body;
+  final String? action;
+  final VoidCallback? onAction;
+
+  const EmptyState({super.key, required this.title, required this.body, this.action, this.onAction});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(Lc.s6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: LcText.title),
+          const SizedBox(height: Lc.s3),
+          Text(body, style: LcText.body.copyWith(color: Lc.ash)),
+          if (action != null) ...[
+            const SizedBox(height: Lc.s5),
+            FilledButton(onPressed: onAction, child: Text(action!)),
+          ],
+        ],
+      ),
+    );
+  }
+}

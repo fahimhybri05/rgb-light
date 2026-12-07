@@ -63,7 +63,11 @@ void otaControl(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu) {
     received = 0;
     lastAck  = 0;
     char buf[48];
-    snprintf(buf, sizeof(buf), "{\"ota\":\"ready\",\"chunk\":%u}", mtu > 7 ? mtu - 7 : 16);
+    // data per packet: ATT payload (MTU - 3) minus the 4-byte offset, and the
+    // whole packet within the 512-byte attribute limit
+    unsigned chunk = mtu > 7 ? mtu - 7 : 16;
+    if (chunk > 508) chunk = 508;
+    snprintf(buf, sizeof(buf), "{\"ota\":\"ready\",\"chunk\":%u}", chunk);
     send(buf, conn);
     Serial.printf("OTA begin: %lu bytes, version %s\n", (unsigned long)size, d["ver"] | "?");
 

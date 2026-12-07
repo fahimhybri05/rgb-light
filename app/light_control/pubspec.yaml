@@ -1,5 +1,5 @@
 name: light_control
-description: "A new Flutter project."
+description: "Light Control: control ESP32-C3 RGB lights over Bluetooth."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -35,8 +35,6 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
-  flutter_blue_plus: ^2.3.16
-  flutter_riverpod: ^3.5.0
   path_provider: ^2.1.6
   file_picker: ^13.5.0
   share_plus: ^13.3.1
@@ -45,6 +43,7 @@ dependencies:
   permission_handler: ^13.1.1
   wakelock_plus: ^1.8.0
   battery_plus: ^7.1.2
+  universal_ble: ^3.1.0
 
 dev_dependencies:
   flutter_test:
@@ -62,11 +61,22 @@ dev_dependencies:
 
 # The following section is specific to Flutter packages.
 flutter:
-
-  # The following line ensures that the Material Icons font is
-  # included with your application, so that you can use the icons in
-  # the material Icons class.
   uses-material-design: true
+
+  assets:
+    - assets/firmware/
+
+  # Bundled, so the app looks right without internet. Both SIL OFL 1.1
+  # (license texts in assets/fonts/).
+  fonts:
+    - family: Unbounded
+      fonts:
+        - asset: assets/fonts/Unbounded.ttf
+    - family: Atkinson
+      fonts:
+        - asset: assets/fonts/Atkinson-Regular.ttf
+        - asset: assets/fonts/Atkinson-Bold.ttf
+          weight: 700
 
   # To add assets to your application, add an assets section, like this:
   # assets:

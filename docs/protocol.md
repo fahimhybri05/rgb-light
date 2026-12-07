@@ -159,7 +159,7 @@ Firmware update over BLE. The image is the `.bin` file that `arduino-cli compile
    ```json
    {"op":"begin","size":1234567,"sha256":"<64 hex chars>","ver":"2.0.1"}
    ```
-   The device checks that the size fits the OTA slot and starts the update. It notifies `{"ota":"ready","chunk":N}` on `ota_ctrl`, where `N` is the largest data size per write (MTU − 3 − 4).
+   The device checks that the size fits the OTA slot and starts the update. It notifies `{"ota":"ready","chunk":N}` on `ota_ctrl`, where `N` is the largest data size per write: MTU − 3 − 4, at most 508, so a packet fits the 512-byte attribute limit.
 2. The app writes `ota_data` packets, without response. Each packet is:
    - 4 bytes: the offset of the data in the image, uint32 little-endian
    - the data, 1–`N` bytes
