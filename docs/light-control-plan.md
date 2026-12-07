@@ -1,5 +1,30 @@
 # Light Control — BLE firmware + Flutter app plan
 
+## Status (2026-12-07)
+
+| Phase | State |
+|---|---|
+| 1. Protocol spec | Done: [protocol.md](protocol.md) |
+| 2. Firmware port + BLE core | Done, compiles cleanly. Not yet run on hardware. [firmware.md](firmware.md) |
+| 3. App skeleton | Done: BLE layer, store, scan and pairing, tests |
+| 4. Design + single-light UI | Done: "Dusk window" design ([app/design.md](app/design.md)), all light tabs |
+| 5. Multi-light | Done: home grid, groups, scenes |
+| 6. Import/export | Done |
+| 7. OTA | Done (firmware and app). Not yet run on hardware. |
+| 8. Android widget | Done. iOS widget planned: [app/widget.md](app/widget.md) |
+| 9. Docs | Done: [README.md](README.md) |
+
+Changes from this plan, with the reasons:
+- **BLE package:** `universal_ble` instead of `flutter_blue_plus`, which now needs a paid license for commercial use.
+- **Fewer packages:** no riverpod, go_router, drift or freezed. The app uses `ChangeNotifier`s and one JSON file.
+- **Factory reset:** hold BOOT for 8 s *while running*, not at power-up. GPIO9 is a strapping pin, so holding it at power-up starts the ROM download mode.
+- **Time format:** times in the BLE protocol are minutes (integers), not `"HH:MM"`.
+- **Firmware modules:** the command handlers live in their own module, `commands.cpp`.
+
+Next: run the hardware checklist in [testing.md](testing.md).
+
+---
+
 ## Context
 
 Today the ESP32-C3 light ([esp_32.ino](../esp_32.ino), documented in [docs/firmware.md](firmware.md)) is controlled through its own Wi-Fi access point and a web page. Each light is a separate network, so one phone can talk to only one light at a time, and the clock is lost on every power cut.

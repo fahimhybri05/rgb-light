@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <LinearLayout
+        android:id="@+id/header"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/window"
+            android:layout_width="24dp"
+            android:layout_height="32dp"
+            android:contentDescription="@null"
+            android:src="@drawable/widget_window" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Light Control"
+                android:textColor="#FFECE8FF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:text="Open the app to set up"
+                android:textColor="#FF9A94BD"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="10dp"
+        android:layout_weight="1"
+        android:orientation="horizontal">
+
+        <TextView android:id="@+id/btn_on" style="@style/WidgetButton" android:text="On" />
+        <TextView android:id="@+id/btn_off" style="@style/WidgetButton" android:text="Off" />
+        <TextView android:id="@+id/btn_p1" style="@style/WidgetButton" android:text="1" android:contentDescription="Preset 1" />
+        <TextView android:id="@+id/btn_p2" style="@style/WidgetButton" android:text="2" android:contentDescription="Preset 2" />
+        <TextView android:id="@+id/btn_p3" style="@style/WidgetButton" android:text="3" android:contentDescription="Preset 3" />
+        <TextView android:id="@+id/btn_p4" style="@style/WidgetButton" android:text="4" android:contentDescription="Preset 4" />
+    </LinearLayout>
+</LinearLayout>

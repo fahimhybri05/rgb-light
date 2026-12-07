@@ -1,292 +1,312 @@
-# RGB Light firmware (ESP32-C3)
+# Light Control firmware (ESP32-C3, BLE)
 
-Firmware: [`esp_32.ino`](../esp_32.ino). It is a port of the ESP8266 sketch [`rgb-light.ino`](../rgb-light.ino), with the same web page, features and HTTP API.
+Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.0.0, protocol 1.
 
-The board drives one RGB LED with PWM, runs its own Wi-Fi access point, and serves a control page plus a small HTTP API. It needs no internet, no cloud and no app: any phone or laptop browser can control it.
+The firmware drives one RGB LED and is controlled over **Bluetooth Low Energy** by the Light Control app. It replaces the Wi-Fi version ([firmware-wifi.md](firmware-wifi.md), `esp_32.ino`). The light features are the same and the code for them was moved over unchanged: color, brightness, power, per-channel mix, 4 presets, daily schedule, clock, and the light wave (daylight curve and breathing pulse).
+
+New in the BLE version:
+- Control from the app over BLE, by up to 3 phones at once
+- Pairing with a 6-digit PIN
+- Rename, and "find this light" (blink)
+- Apply a whole configuration in one command (import, copy between lights)
+- Firmware update over BLE (OTA)
+- Factory reset with the BOOT button
+
+Gone: the Wi-Fi access point, the web page and the HTTP API.
+
+The wire format is specified in [protocol.md](protocol.md).
 
 ## Contents
 
-- [Quick start](#quick-start)
 - [Hardware](#hardware)
-- [Building and flashing](#building-and-flashing)
-- [Features](#features)
-- [HTTP API](#http-api)
+- [Build and flash](#build-and-flash)
+- [First use](#first-use)
+- [Modules](#modules)
 - [Saved data](#saved-data)
+- [Security](#security)
+- [Factory reset](#factory-reset)
 - [Diagnostics](#diagnostics)
-- [Configuration constants](#configuration-constants)
-- [Limits and known behavior](#limits-and-known-behavior)
-
-## Quick start
-
-1. Flash the sketch (see [Building and flashing](#building-and-flashing)).
-2. Join the Wi-Fi network **`RGB-Light`**, password **`12345678`**.
-3. Open **http://192.168.4.1** in a browser.
-
-The page sets the board clock from your device automatically, so the schedule and light wave start working as soon as you open it.
+- [Limits](#limits)
 
 ## Hardware
 
+The GPIO mapping is the same as in `esp_32.ino`.
+
 | Item | Value |
 |---|---|
-| Board | ESP32-C3 (Dev Module or SuperMini) |
+| Board | ESP32-C3 SuperMini (or ESP32-C3 Dev Module) |
 | Red | GPIO2 |
 | Green | GPIO3 |
 | Blue | GPIO4 |
 | LED type | Common anode (`COMMON_ANODE true`) |
 | PWM | 5 kHz, 12-bit (duty 0–4095) |
+| BOOT button | GPIO9: factory reset (read only, internal pull-up) |
+| Onboard LED | GPIO8: blinks during a factory reset |
 
-On the ESP8266 build the same channels were D7 = Red, D6 = Green, D5 = Blue.
+The wiring rules are unchanged:
+- **The pins are not 5 V tolerant.** Feed the common anode from 3.3 V.
+- **GPIO2 is a strapping pin** and must not be pulled LOW at power-up. A common-anode LED tied to 3.3 V keeps it HIGH.
+- **Avoid GPIO18/19** (USB).
 
-### Wiring rules
+## Build and flash
 
-- **The ESP32-C3 pins are not 5 V tolerant.** Feed the LED's common anode from **3.3 V**, never 5 V.
-- **GPIO2 is a strapping pin.** It must not be pulled LOW at power-up. A common-anode LED tied to 3.3 V keeps it HIGH, so this wiring is safe.
-- **Avoid GPIO8 and GPIO9** (boot mode) and **GPIO18/19** (USB). On the SuperMini, GPIO8 is the onboard LED and GPIO9 is the BOOT button.
+**Requirements**
+- esp32 Arduino core **3.x or 4.x**. The sketch is tested to compile with 4.0.0.
+- Libraries:
+  - **NimBLE-Arduino 2.x**: tested with 2.6.0
+  - **ArduinoJson 7.x**: tested with 7.4.3
 
-With a common-anode LED the PWM output is inverted in hardware (`ledcOutputInvert`). A duty of 0 therefore keeps the pin HIGH and the LED off. For a common-cathode LED, set `COMMON_ANODE` to `false`.
+**Arduino IDE settings**
+- Board: **ESP32C3 Dev Module**
+- Partition Scheme: **Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)**. OTA needs two app slots.
+- USB CDC On Boot: **Enabled**, for the serial log over USB
+- Serial monitor: 115200 baud
 
-## Building and flashing
+**arduino-cli**
 
-- Arduino IDE with the **esp32 core 3.x** (the code uses the 3.x `ledcAttach` API).
-- Board: **ESP32C3 Dev Module**. Use this for the SuperMini as well.
-- **Tools > USB CDC On Boot: Enabled**, to see the serial log over the USB port.
-- Serial monitor: **115200 baud**.
-
-Libraries used, all bundled with the core: `WiFi`, `WebServer`, `Preferences`, `esp_system`.
-
-## Features
-
-### Color and brightness
-
-- Pick any color with the color picker, or tap one of 9 quick colors: red, green, blue, white, yellow, cyan, magenta, orange and UV (`#6a00ff`).
-- Brightness runs from 0 to 100 %.
-- The power button switches the light on and off. The color and brightness are kept while it is off.
-- Picking a color turns the light on and switches all three channels on.
-
-Each channel's output is computed as follows:
-
-```
-duty = channel (0-255) × brightness (per mille, 0-1000) × 4095 / 255000
+```bash
+arduino-cli lib install "NimBLE-Arduino" "ArduinoJson"
+arduino-cli compile \
+  --fqbn esp32:esp32:esp32c3:PartitionScheme=min_spiffs,CDCOnBoot=cdc \
+  --output-dir firmware/build firmware/light_control
+arduino-cli upload -p /dev/ttyACM0 \
+  --fqbn esp32:esp32:esp32c3:PartitionScheme=min_spiffs,CDCOnBoot=cdc firmware/light_control
 ```
 
-A channel that is switched off, or a light that is off, gets a duty of 0.
+On this machine, `arduino-cli` is at `~/development/arduino/arduino-cli`.
 
-### Mix (per-channel control)
+**Size** (core 4.0.0): 718 KB of 1.9 MB flash, and 26 KB of RAM used by globals.
 
-Each of Red, Green and Blue has its own level (0–100 %) and its own on/off switch. A switched-off channel keeps its level, so switching it back on restores that level. Levels convert to 0–255 with rounding: `(p × 255 + 50) / 100`, and back with `(v × 100 + 127) / 255`.
+**Build outputs** in `firmware/build/`:
+- `light_control.ino.bin` is the image for **OTA updates**. The app bundles a copy at `app/light_control/assets/firmware/light_control.bin`.
+- `light_control.ino.merged.bin` is the full flash image (bootloader + partitions + app), for flashing a blank board with `esptool` at offset 0.
 
-### Presets
+> The first flash after the Wi-Fi firmware must be over USB, because it changes the partition table. After that, updates can go over BLE.
 
-There are 4 slots. Each slot stores a color, a brightness and the channel switches.
+## First use
 
-- **Tap a slot** to use it. This turns the light on.
-- **Save** stores the light's current setting in that slot. The page asks for confirmation first. The slot's schedule time is kept.
-- Each slot can also switch on automatically at a set time of day (see [Schedule](#schedule)).
+1. Flash the board and power it. The serial log shows:
+   ```
+   Light Control 2.0.0, ESP32-C3, build ..., reset: Power On
+   BLE "Light-1A2B" advertising, MAC a0:b1:c2:d3:1a:2b, passkey 123456
+   ```
+2. In the app, tap **Add a light**, pick `Light-1A2B` and enter PIN **123456**.
+3. Change the PIN on the light's **Device** page.
 
-| Slot | Factory default | Brightness | Default time (disabled) |
-|---|---|---|---|
-| 1 | Warm white `ff963c` | 80 % | 19:00 |
-| 2 | Red `ff0000` | 100 % | 20:00 |
-| 3 | Blue `0000ff` | 100 % | 21:00 |
-| 4 | UV `6a00ff` | 100 % | 22:00 |
+A board that ran the Wi-Fi firmware keeps its color, presets, schedule and light wave, because the NVS keys `st` and `wv` are unchanged.
 
-### Clock
+## Modules
 
-The board has no battery-backed clock and no internet time. It keeps time of day only, counted from `millis()`.
-
-- The page script sends the device's local time each time the page loads (`/time?s=…`).
-- Without JavaScript, set the clock by hand with the **Set** form.
-- **The clock is lost on power loss or restart.** The schedule and light wave wait until it is set again.
-
-### Schedule
-
-- **Daily on/off:** turn the light on at one time and off at another. The default times are 18:00 and 23:00, and the schedule is disabled by default.
-- **Preset times:** each preset can switch on at its own time every day.
-- Schedule events fire only at the moment the clock reaches that minute. A manual on/off in between is kept until the next event.
-- When an "off" time and a preset time fall on the same minute, the off time wins.
-
-### Light wave
-
-The light wave needs the clock, like the schedule. It changes brightness only while the light is on.
-
-**Daylight curve.** You set a brightness percentage for each hour (00–23). The board follows a smooth curve through those 24 points: a cubic Bézier per hour with Catmull-Rom control points, clamped to 0–100 %. The page chart draws exactly the same curve. Drag on the chart or type values into the per-hour fields. **Reset to daylight shape** restores the default:
-
-```
-00-05: 5 %   06: 15   07: 35   08: 60   09: 85
-10-15: 100   16: 90   17: 75   18: 60   19: 45
-20: 30       21: 20   22: 10   23: 5
-```
-
-**Breathing pulse.** Brightness rises and falls smoothly in a repeating cycle.
-
-- It runs only between a start and an end time. The window may pass midnight. Equal start and end times mean all day.
-- **Low % / High %** set the range, as a percentage of the brightness in force: the slider's value, or the curve's value when the curve is on.
-- **Seconds** is the length of one breath, from 0.5 to 60 s in 0.5 s steps.
-- The shape is `w = ((1 − cos 2πt) / 2)²`. Squaring makes the breath look even, because the eye sees brightness roughly squared.
-- Defaults: off, 20:00–23:00, 20–100 %, 4 s.
-
-**Manual pause.** Changing brightness by hand pauses the wave until midnight. This includes the brightness slider and using a preset. While paused, the page shows "Paused until midnight · Resume". **Resume**, or saving the wave settings, starts it again. The pause lives in RAM only, so a restart also clears it.
-
-**Refresh rate.** During the pulse window the LEDs update 50 times per second. With only the curve running, they update once per second.
-
-### Web page
-
-- Self-contained: no fonts, images or CDN, because the board's network has no internet. The dark theme uses a 2-column layout on screens 760 px and wider.
-- **Works without JavaScript:** every control is a plain link or form.
-- With JavaScript, the color picker and sliders update the LEDs live. Power, quick colors and presets apply without a page reload; the page redraws itself from the `/state` JSON.
-- Requests go out one at a time, in order. A new slider request replaces a queued one of the same kind, so dragging never floods the board.
-- The script is written in old-style JavaScript so that older phone browsers can run it.
-- The page is streamed in 1436-byte chunks (one TCP segment) with placeholders filled in as it is sent. It is never held whole in RAM.
-
-### Wi-Fi
-
-- Access-point mode only. SSID `RGB-Light`, WPA2 password `12345678`, IP `192.168.4.1`.
-- Transmit power is lowered to **8.5 dBm**. Each transmit burst dips the 3.3 V rail, which shows as LED flicker; lower power reduces it. 8.5 dBm still covers a room, and small C3 boards with chip antennas often work better at low power.
-
-## HTTP API
-
-Every endpoint uses `GET`. Endpoints that change state answer with `303 See Other` to `/` by default, so links and forms return to the page. Add **`x=1`** to `/set`, `/preset` or `/wave` to get the `/state` JSON instead. `/time?…&x=1` answers `204 No Content`.
-
-Out-of-range numbers are clamped to their valid range. Invalid times are ignored.
-
-### `GET /set`
-
-Change color, brightness or power. Any subset of parameters may be sent.
-
-| Parameter | Value | Effect |
-|---|---|---|
-| `c` | `rrggbb` or `#rrggbb` | Set color; light on; all channels on |
-| `r`, `g`, `b` | 0–255 | Mix color by channel; light on; all channels on |
-| `mx=1` with `rp`, `gp`, `bp` | 0–100 | Mixer: channel levels in percent; light on |
-| `ro`, `go`, `bo` | `1` | Mixer channel switches. **With `mx=1`, a missing switch means that channel is off.** |
-| `br` | 0–100 | Brightness. A change pauses the light wave. |
-| `on` | `0` / `1` | Power. Applied last, so `on=0` overrides the "light on" of the other parameters. |
-| `x` | `1` | Reply with `/state` JSON |
-
-Examples:
-
-```
-/set?c=ff6000&br=60
-/set?on=0
-/set?mx=1&rp=100&gp=40&bp=0&ro=1&go=1
-```
-
-### `GET /preset`
-
-| Request | Effect |
+| File | Purpose |
 |---|---|
-| `/preset?n=1-4` | Use preset N. Light on; pauses the light wave if the wave is enabled. |
-| `/preset?n=1-4&save=1` | Store the current setting in preset N |
+| `light_control.ino` | `setup()`, `loop()`, BOOT-button factory reset |
+| `config.h` | Pins, PWM, UUIDs, versions, timing constants |
+| `light.h/.cpp` | Light state, presets, LED output, saving, name and passkey, identify blink |
+| `clock_wave.h/.cpp` | Clock, schedule, light wave, reset reason |
+| `commands.h/.cpp` | The command ops and the JSON the device sends (state, config, info) |
+| `ble_service.h/.cpp` | NimBLE GATT server, advertising, pairing, command queue, notifications |
+| `ota.h/.cpp` | Firmware update over BLE |
 
-### `GET /sched`
+### `light_control.ino`
 
-Saves the whole schedule in one request. Send every field, because missing checkboxes mean "off".
+`setup()` does the following, in order:
+1. Starts serial.
+2. Sets up the BOOT button and onboard LED.
+3. Starts the LEDs dark.
+4. Loads the state and the wave.
+5. Starts BLE.
+6. Restores the saved color.
+7. Marks the running firmware as valid for OTA rollback.
 
-| Parameter | Value | Effect |
+`loop()` runs, every 1 ms:
+- `bleTick()`: runs queued commands and sends notifications
+- `checkSchedule()`
+- `waveTick()`
+- `identifyTick()`
+- `saveIfNeeded()`
+- `factoryButtonTick()`
+- `otaTick()`
+
+All light state is changed from `loop()` only. BLE callbacks queue the commands, and `loop()` runs them.
+
+### `config.h`
+
+Every build-time constant lives here:
+- pins
+- PWM frequency and resolution
+- `COMMON_ANODE`
+- the GATT UUIDs
+- `FW_VERSION` and `PROTO_VERSION`
+- the default passkey
+- the name length limit (`LC_NAME_MAX`, 20 bytes)
+- notification timing (`NOTIFY_MIN_MS` = 50 ms, `WAVE_NOTIFY_MS` = 5 s)
+- the BLE transmit power (`LC_TX_DBM` = 3 dBm)
+
+### `light.h/.cpp` — state, LEDs, presets
+
+Moved from `esp_32.ino` with the same logic and comments:
+- `State` and `Preset` structs: the same byte layout, so old saved data still loads
+- `setupLeds()`, `applyLeds()`: `channel × brightness(‰) × 4095 / 255000`, with switched-off channels dark
+- `loadState()`: the magic byte and range checks, with defaults when invalid
+- `markDirty()` and `saveIfNeeded()`: save 1 s after the last change, to spare the flash
+- `usePreset()`, `savePreset()`
+- `toPct()`, `fromPct()`, `effHex()`
+
+New:
+- **`markDirty()`** also calls `bleStateChanged()`, so every change reaches the phones.
+- **`resetState()`** restores the factory values (used by the `factory` op).
+- **Name and passkey** are stored under the NVS keys `nm` and `pk`:
+  - `loadIdentity()`, `saveName()`, `savePasskey()`
+  - `defaultName()` gives `Light-XXXX` from the last 2 bytes of the BLE MAC.
+- **Identify:**
+  - `startIdentify(ms)` blinks white/off at 2 Hz.
+  - `applyLeds()` draws the blink while it runs.
+  - `identifyTick()` redraws it and restores the light when it ends.
+
+### `clock_wave.h/.cpp` — clock, schedule, wave
+
+Moved unchanged from `esp_32.ino`:
+- `clockNowMs()`, `setClock()`: time of day only, re-anchored on every call
+- `checkSchedule()`:
+  - acts only on the exact minute
+  - at midnight, ends a manual wave pause
+  - preset times fire before the daily on/off
+  - an off time wins over a preset on the same minute
+- `curveCtrl()`, `curveAt()`: Catmull-Rom control points into a cubic Bézier per hour, clamped to 0–100. The app has an exact copy in `lib/core/wave_curve.dart`.
+- `inPulse()`, `waveBright()`, `waveTick()`: the pulse is `((1 − cos 2πt)/2)²`. LEDs refresh at 50 Hz during the pulse and at 1 Hz with the curve alone.
+- `resetReason()`
+
+New:
+- `resetWave()` and `saveWave()`.
+- `waveTick()` calls `bleWaveChanged()`, so the brightness the app shows follows the wave, at most every 5 s.
+
+### `commands.h/.cpp` — ops and JSON
+
+`runCommand()` dispatches on `op`. It returns `nullptr` on success, or the error string that goes into the error notify.
+
+| op | Handler | Ported from |
 |---|---|---|
-| `en` | `1` | Daily on/off enabled (missing = disabled) |
-| `ton`, `toff` | `HH:MM` | On and off times |
-| `p1`…`p4` | `1` | Preset N scheduled (missing = not scheduled) |
-| `t1`…`t4` | `HH:MM` | Preset N time |
+| `set` | `opSet` | `handleSet()` |
+| `preset` | `opPreset` | `handlePreset()` |
+| `sched` | `opSched` | `handleSched()`; preset times are arrays now |
+| `time` | `opTime` | `handleTime()` |
+| `wave` | `opWave` | `handleWave()` |
+| `config` | `opConfig` | new |
+| `name` | `opName` | new |
+| `identify` | `opIdentify` | new |
+| `pin` | `opPin` | new |
+| `factory` | `opFactory` | new |
 
-### `GET /time`
+The `num()` helper is the old `argOr()`: it clamps to a range, or returns the default when the field is missing. As with the HTML form, a missing boolean (`en`, `ce`, `pe`, `ro`/`go`/`bo` with `mx`) means off.
 
-Set the board clock.
+`buildState()`, `buildConfig()` and `buildInfo()` write the JSON described in [protocol.md](protocol.md).
 
-| Request | Effect |
-|---|---|
-| `/time?t=HH:MM` | Set to that minute |
-| `/time?s=0-86399` | Set to seconds after midnight |
+### `ble_service.h/.cpp` — GATT server
 
-### `GET /wave`
+- **Init** (`bleBegin()`):
+  - starts NimBLE and loads the name and passkey
+  - TX power 3 dBm, MTU 517
+  - security: bonding, MITM and Secure Connections, `DisplayOnly` with a static passkey
+- **Characteristics:** every one needs an encrypted, authenticated link (`*_ENC | *_AUTHEN`).
+  - `state` and `config`: values kept current by `bleTick()`
+  - `info`: built at each read
+  - `command`: queued (4 deep) for `loop()`; a full queue answers `{"err":"busy"}`
+  - `ota_ctrl` and `ota_data`: handed to `ota.cpp`
+- **Notifications:**
+  - `bleStateChanged()` sets a flag.
+  - `bleTick()` sends at most one `state` notify per 50 ms, to every subscribed phone. In the same step it refreshes the `config` value and the advertising data.
+- **Advertising:**
+  - The advertising packet has flags, the 128-bit service UUID and 8 bytes of manufacturer data (31 bytes, the maximum).
+  - The name goes in the scan response.
+  - Advertising restarts after each connect while a slot is free (3 connections max) and after each disconnect.
+- **Pairing:**
+  - `onAuthenticationComplete()` drops a link that is not encrypted and authenticated.
+  - `blePinChanged()`, after a `pin` op, deletes every other bond and disconnects the other phones.
 
-Saves the whole wave configuration in one request. Saving also ends a manual pause.
+### `ota.h/.cpp` — firmware update
 
-| Parameter | Value | Effect |
-|---|---|---|
-| `ce` | `1` | Daylight curve on (missing = off) |
-| `h0`…`h23` | 0–100 | Curve brightness at each hour |
-| `pe` | `1` | Breathing pulse on (missing = off) |
-| `ps`, `pt` | `HH:MM` | Pulse window start and end |
-| `pl`, `ph` | 0–100 | Pulse low and high, % |
-| `pp` | 0.5–60 | Seconds per breath |
+The image is written to the inactive OTA slot as it arrives, inside the BLE write callback. It never sits in RAM.
 
-`/wave?resume=1` ends a manual pause without changing the settings.
-
-### `GET /state`
-
-Returns the current state as JSON:
-
-```json
-{"r":255,"g":150,"b":60,"br":80,"on":1,"ch":7,
- "wa":0,"wb":80,"wh":0,
- "p":[["ff963c",80],["ff0000",100],["0000ff",100],["6a00ff",100]]}
-```
-
-| Field | Meaning |
-|---|---|
-| `r`, `g`, `b` | Stored color, 0–255. Switched-off channels keep their value here. |
-| `br` | Brightness set by hand, % |
-| `on` | Power, 0/1 |
-| `ch` | Channel switches bitmask: bit 0 red, bit 1 green, bit 2 blue (7 = all on) |
-| `wa` | 1 = the light wave is changing the light now |
-| `wb` | Brightness shown now, %, including the wave |
-| `wh` | 1 = wave paused by hand until midnight |
-| `p` | Presets: `[color as shown (off channels dark), brightness %]` |
-
-### `GET /info`
-
-Returns plain-text diagnostics: build date, uptime, free heap, largest heap block and fragmentation, connected devices, clock, wave status and the last reset reason.
-
-### Other paths
-
-Any other path returns `404 Not found`.
+- **`begin`:**
+  - checks the size against the next OTA partition
+  - calls `Update.begin()`
+  - starts a SHA-256
+  - answers `ready` with the chunk size: MTU − 7, at most 508
+- **Data packets:**
+  - each starts with a 4-byte offset, which must match the bytes received so far
+  - the firmware acks every 16 KB and at the end
+- **`end`:**
+  - compares the SHA-256
+  - calls `Update.end(true)` to switch the boot slot
+  - answers `ok` and restarts after 500 ms
+- **Errors:** any error, or a disconnect, aborts the update, and the running firmware stays.
+- **Rollback:** `otaMarkValid()` calls `esp_ota_mark_app_valid_cancel_rollback()` after a good boot. This only matters when the bootloader has rollback enabled; otherwise it is harmless.
 
 ## Saved data
 
-Settings are stored in NVS flash through `Preferences`, in namespace `rgb`.
+All saved data is in NVS, namespace `rgb`.
 
-| Key | Contents | When written |
+| Key | Contents | Written |
 |---|---|---|
-| `st` | Color, brightness, power, channel switches, schedule, 4 presets | 1 s after the last change, so slider drags don't wear out the flash |
-| `wv` | Light wave settings | Only when the wave settings are saved |
+| `st` | Color, brightness, power, channels, schedule, 4 presets (`State`) | 1 s after the last change |
+| `wv` | Light wave (`Wave`) | On `wave`, `config` or `factory` |
+| `nm` | Device name | On `name`, `config` with a name, or `factory` (removed) |
+| `pk` | Passkey | On `pin` |
 
-Each record starts with a magic byte (`0x5D` for `st`, `0x57` for `wv`) and is range-checked when it loads. An invalid or missing record is replaced with factory defaults: white, 100 %, on, all channels, schedule off, the default presets and the default wave. The wave has its own key, so firmware that adds the wave keeps older saved state.
+The bonds (the phones' pairing keys) are kept by NimBLE in its own NVS namespace.
 
-A running wave never writes to flash: the current brightness is computed, not stored.
+Not saved:
+- **The clock:** the app sets it on every connect.
+- **The manual wave pause:** it is cleared at restart.
 
-Not saved, and lost on restart: the clock and the manual wave pause.
+## Security
+
+- Every characteristic requires an encrypted and authenticated (MITM) link. A phone must pair with the passkey before it can read or write anything.
+- **The default passkey is `123456` for every board, and it is printed on the serial log.** Change it from the app after adding the light. Anyone within BLE range who knows the passkey can pair.
+- Changing the passkey unpairs every other phone. They must pair again with the new PIN.
+- **OTA images are checked for integrity (SHA-256), not for authenticity.** Only a phone that is already paired can start an update.
+
+## Factory reset
+
+Hold the **BOOT button for 8 seconds while the light is running**. The onboard LED blinks after 1 s; release before 8 s to cancel. At 8 s the firmware:
+- clears the `rgb` namespace: settings, name and passkey
+- deletes all bonds
+- restarts with factory settings and PIN `123456`
+
+On each phone, remove the light from the phone's Bluetooth settings, then add it again in the app.
+
+> Do not hold BOOT while powering up. GPIO9 is a strapping pin, so that starts the ROM download mode instead of the firmware.
+
+The `factory` command from the app resets the settings and the name only. The passkey and bonds stay.
 
 ## Diagnostics
 
-**Serial log (115200 baud).** The log shows boot messages and the reset reason, every HTTP request with the client IP and free heap, devices joining and leaving, state changes, schedule events, wave pause and resume, and "Saved" on each flash write.
+**Serial log (115200 baud)** shows:
+- boot (version, build, reset reason)
+- BLE start (name, MAC, passkey)
+- connects and disconnects with the reason
+- pairing results
+- each light change
+- schedule events
+- wave pause and resume
+- `Saved` on each flash write
+- command errors
+- OTA progress
 
-**`/info` reset reasons:**
+**`info` characteristic** (Device page in the app):
+- firmware and protocol version
+- uptime
+- free heap and the largest block
+- last reset reason
+- clock
+- MAC
+- connected phones
 
-- `Exception/panic` or a `… Watchdog` reason means a program fault.
-- `Power On`, `Brownout` or `External pin` means the supply dipped or the reset pin was pulled. That points to wiring or power, not the code.
+Reset reasons: `Exception/panic` or a watchdog means a program fault. `Brownout` or `Power On` points to the supply.
 
-## Configuration constants
+## Limits
 
-All at the top of `esp_32.ino`:
-
-| Constant | Default | Purpose |
-|---|---|---|
-| `AP_SSID` | `"RGB-Light"` | Wi-Fi network name |
-| `AP_PASS` | `"12345678"` | Wi-Fi password, at least 8 characters |
-| `PIN_R`, `PIN_G`, `PIN_B` | 2, 3, 4 | LED pins |
-| `PWM_FREQ` | 5000 | PWM frequency, Hz |
-| `PWM_BITS` | 12 | PWM resolution |
-| `COMMON_ANODE` | `true` | `false` for a common-cathode LED |
-| `NUM_PRESETS` | 4 | Number of preset slots |
-| `DAYLIGHT[24]` | see above | Default curve shape |
-
-Changing the `State` or `Wave` struct layout invalidates the saved data. The record then fails its checks and resets to defaults; change the magic byte too, to make the reset deliberate.
-
-## Limits and known behavior
-
-- **Security:** The API has no authentication. Anyone who joins the access point can control the light. The default password `12345678` is public in the source. Change `AP_PASS` before deploying anywhere shared.
-- After a power loss the clock is unset, so the schedule and wave do nothing until a device opens the page or calls `/time`.
-- Schedule events fire only on the exact minute. If the clock is set to a time past an event, that event is skipped until the next day.
-- The clock drifts with the crystal (`millis()`). Opening the page re-syncs it.
-- The web server handles one request at a time.
+- **Connections:** 3 phones at once (`CONFIG_BT_NIMBLE_MAX_CONNECTIONS`).
+- **Clock:** after a power cut it is unset until a phone connects. Schedule events are skipped if the clock is set to a time past them.
+- **Payload size:** JSON payloads are limited to 512 bytes (the BLE attribute limit). The largest, a full `config`, is about 450 bytes.
+- **Notifications:** while the wave runs, `state` notifies at most every 5 s, so the app's brightness can lag the LED by that much.

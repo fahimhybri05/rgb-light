@@ -1,0 +1,121 @@
+# Light Control app
+
+Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/). It controls ESP32-C3 lights running the BLE firmware ([../firmware.md](../firmware.md)) over the protocol in [../protocol.md](../protocol.md).
+
+## Features
+
+- Add lights by scanning and pairing with the light's PIN
+- Control each light, live:
+  - color (hue and saturation), brightness, power
+  - per-channel mix
+  - 4 presets
+  - daily schedule and preset times
+  - light wave (daylight curve and breathing pulse)
+- Many lights at once:
+  - a home grid with each light's live color
+  - groups, with group power, brightness, color and presets
+  - scenes: save and apply a look across lights
+- Device page:
+  - rename, "find this light" (blink)
+  - change PIN
+  - device info
+  - copy settings to other lights
+  - factory reset, forget
+- Export and import settings as a JSON file
+- Firmware update over Bluetooth, with the firmware image bundled in the app or picked from a file
+- Android home-screen widget: on, off and presets for a chosen light or group
+
+## Requirements
+
+- Flutter 3.50 (stable) with Dart 3.14. On this machine: `~/development/flutter`.
+- **Android:** SDK 37, build-tools 37.0.0, JDK 21 (`~/development/jdk-21`; `flutter config --jdk-dir` is set). Min SDK 24.
+- **iOS:** a Mac with Xcode, for building and signing. Not possible on this Linux machine.
+
+## Build and run
+
+```bash
+cd app/light_control
+flutter pub get
+flutter analyze          # no issues expected
+flutter test             # 32 tests
+flutter run              # on a USB-connected phone
+flutter build apk --release
+```
+
+For a release build, set up signing in `android/app/build.gradle.kts`; the template uses the debug key. Replace the placeholder application ID `com.lightcontrol.light_control` with your own before publishing.
+
+**Bluetooth does not work in the Android emulator.** Use a real phone.
+
+### Bundled firmware
+
+The OTA screen offers the firmware shipped in `assets/firmware/`:
+- `light_control.bin`: copy of `firmware/build/light_control.ino.bin`
+- `version.json`: `{"version":"2.0.0"}`, which must match `FW_VERSION` in `firmware/light_control/config.h`
+
+After a firmware change, rebuild the firmware, copy the `.bin`, update `version.json` and rebuild the app.
+
+## Project structure
+
+```
+lib/
+  main.dart                 start-up: store, connection manager, widget callback, app lifecycle
+  app_scope.dart            InheritedWidget giving screens the store and the connection manager
+  ble/
+    protocol.dart           UUIDs, every JSON shape, command builders, parsers
+    link.dart               LightLink interface + universal_ble implementation
+    light_connection.dart   one light: connect, pair, notifications, command queue
+    connection_manager.dart all lights: reconnect with backoff, group fan-out
+    ota_service.dart        firmware update over BLE
+  core/wave_curve.dart      the daylight curve, identical to the firmware's
+  data/
+    store.dart              app data (lights, groups, scenes) in a JSON file
+    transfer.dart           export/import file format, merge/replace
+  models/                   LightState, LightConfig (+Preset, Schedule, WaveConfig), DeviceInfo,
+                            KnownLight, LightGroup, Scene
+  theme/                    design tokens and ThemeData (see design.md)
+  widgets/                  ArchWindow, LcSlider, WaveChart, Panel and small helpers
+  features/
+    home/                   tabs scaffold, lights grid, light tile
+    scan/                   find and pair a light
+    light/                  light detail: color, mix, presets, schedule, wave, device
+    groups/                 group editor, group control panel
+    scenes/                 scenes list, save and apply
+    transfer/               export and import screens
+    ota/                    firmware update screen
+    settings/               "More" tab
+    widget/                 home-screen widget bridge and background callback
+test/                       protocol, connection, manager, transfer, store tests
+android/app/src/main/       manifest (BLE permissions, widget), LightWidgetProvider.kt, widget layout
+ios/Runner/Info.plist       Bluetooth usage text, bluetooth-central background mode
+```
+
+## Packages
+
+| Package | Use | License |
+|---|---|---|
+| `universal_ble` | BLE: scan, connect, pair, GATT | BSD-3-Clause |
+| `path_provider` | Store file location | BSD-3 |
+| `file_picker` | Import file, OTA `.bin` | MIT |
+| `share_plus` | Share the export file | BSD-3 |
+| `crypto` | SHA-256 for OTA | BSD-3 |
+| `home_widget` | Android home-screen widget | BSD-3 |
+| `wakelock_plus` | Keep the screen on during OTA | BSD-3 |
+| `battery_plus` | Block OTA under 30 % battery | BSD-3 |
+| `material_ui` | Material widgets (Flutter 3.47+ moved them out of the SDK) | BSD-3 |
+
+### Changes from the plan
+
+- **BLE package:** `flutter_blue_plus` was replaced by `universal_ble`. `flutter_blue_plus` 2.x requires a paid license for commercial use and sends build-time telemetry.
+- **Dropped packages:** `riverpod`, `go_router`, `drift` and `freezed` are not used. The app state is two `ChangeNotifier`s (`AppStore`, `ConnectionManager`) given to screens through `AppScope`. Data is a single JSON file. This means fewer dependencies and no code generation, and the export format is close to the stored format.
+- **Not built:** the "keep connections alive in the background" setting (an Android foreground service). Connections stay up while the app is open. The widget connects on its own when tapped.
+
+## How the pieces fit
+
+1. `main()` loads the `AppStore` from `light_control.json`, creates the `ConnectionManager`, and registers the widget callback.
+2. The home screen asks for Bluetooth permission, then calls `ConnectionManager.connectAll()`. Each known light gets a `LightConnection`, which:
+   - connects and requests MTU 517
+   - makes sure the link is bonded (the OS pairing dialog asks for the PIN the first time)
+   - subscribes to `state` and reads `state`, `config` and `info`
+   - sets the light's clock
+3. Screens listen to the connections with `ListenableBuilder` and send commands with `LightConnection.send(Protocol.xxx(...))`. Slider streams pass a `key`, so only the latest value waits in the queue.
+4. A dropped link is retried after 2, 4, 8 ... up to 60 s while the app is in front. Retries stop when the app goes to the background and resume when it comes back.

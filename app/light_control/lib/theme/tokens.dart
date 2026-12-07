@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// The room is dusk violet, never black. The only accent is the light itself:
 /// each screen takes its accent from the color of the light it shows. Glow
-/// comes only from lights; panels are flat. See docs/app-design.md.
+/// comes only from lights; panels are flat. See docs/app/design.md.
 class Lc {
   // Palette
   static const dusk = Color(0xFF17162A); // background: the room after sunset

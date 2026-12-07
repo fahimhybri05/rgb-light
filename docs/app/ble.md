@@ -1,0 +1,95 @@
+# App BLE layer
+
+Files: `lib/ble/`. Everything that talks to a light goes through these classes. The JSON shapes themselves live only in `protocol.dart`.
+
+## `protocol.dart`
+
+- **`LcUuids`:** the service and characteristic UUIDs. They must match `firmware/light_control/config.h`.
+- **`kProtoVersion`:** the highest protocol version this app understands, currently 1.
+- **`Protocol`** (static helpers):
+  - **Parsers:**
+    - `parseStateOrError()` returns a `LightState`, or a `DeviceError` for `{"err":…}` notifies.
+    - `parseConfig()`, `parseInfo()`.
+    - `parseAdvert()` reads the 6 bytes of manufacturer data after the company ID.
+  - **Command builders**, one per op in [../protocol.md](../protocol.md):
+    - `setColor`, `setPower`, `setBrightness`, `setMix`, `setLook` (scenes)
+    - `usePreset`, `savePreset`, `schedule`, `time`, `wave`, `waveResume`
+    - `config` (leaves out the name unless `withName: true`)
+    - `name`, `identify`, `pin`, `factory`
+  - **OTA:** `otaBegin`, `otaEnd`, `otaAbort`, `otaPacket` (a 4-byte LE offset plus the data), `parseOta`.
+  - **Rounding:** `toPct` and `fromPct` round the same way as the firmware.
+- **`DeviceError.message`:** turns a device error into a sentence for the user.
+
+To add a command:
+1. Add it to `docs/protocol.md`.
+2. Add it to `commands.cpp` in the firmware.
+3. Add a builder here.
+4. Add a test in `test/protocol_test.dart`.
+
+## `link.dart` — `LightLink`
+
+An interface with the few BLE operations one light needs:
+- `connect`, `disconnect`
+- `requestMtu`, `pair`
+- `read`, `write` (with or without response)
+- `subscribe`, and the `connected` stream
+
+`UniversalBleLink` implements it with `universal_ble`. The tests use `FakeLink` (`test/fake_link.dart`).
+
+**Pairing.** `pair()` first checks `UniversalBle.isPaired`, then calls `UniversalBle.pair`:
+- **Android** shows the system dialog where the user types the PIN.
+- **iOS** has no pairing API. Reading the encrypted `info` characteristic triggers the system PIN dialog, so `info` is passed as the pairing command.
+
+## `light_connection.dart` — `LightConnection`
+
+One light. It is a `ChangeNotifier` with:
+
+| Field | Meaning |
+|---|---|
+| `status` | `offline`, `connecting`, `pairing` or `online` |
+| `state`, `config`, `info` | Latest values from the light |
+| `problem` | Last failure, in user words |
+| `errors` | Stream of rejected-command messages, shown as toasts by the light screen |
+| `needsAppUpdate` | The light's protocol is newer than the app |
+
+**`connect()`** runs these steps in order:
+1. Connect.
+2. Request MTU 517.
+3. Pair.
+4. Watch the connection.
+5. Subscribe to `state`.
+6. Read `state`, `config` and `info`.
+7. Set the clock (`time` op).
+8. Start a 6-hour timer that sets the clock again.
+
+On failure it tears everything down, sets `problem` and rethrows.
+
+**`send(op, {key})`** keeps one write in flight per light. When `key` is given (slider streams: `color`, `bright`, `mix`), a waiting command with the same key is replaced. Dragging a slider therefore sends the first value at once, then always the latest value, and never piles up writes. This is the same scheme as the web page's `go()`/`run()` in `esp_32.ino`.
+
+**Other methods:**
+- `preview(state)` updates the local state at once while a slider moves. The device's notify then confirms it.
+- `reloadConfig()` reads `config` again after a settings change, because `state` notifies don't carry the config.
+- `refresh()` and `readInfo()` read `state`/`config`/`info` again.
+
+**Drops.** When the link drops (the `connected` stream goes false), the connection cancels its subscriptions and fails the waiting commands. It then sets `problem = 'Connection lost.'` and goes `offline`.
+
+## `connection_manager.dart` — `ConnectionManager`
+
+All lights. A `ChangeNotifier` that:
+- **Creates connections:** `of(id)` makes a `LightConnection` for each light in the store, on first use. `byMac(mac)` finds one by MAC.
+- **Connects:** `connectAll()` connects every known light in parallel, at most `maxLinks` = 6. Android handles about 7, and one is left free for adding a light.
+- **Retries:** a light that drops or fails is retried after 2, 4, 8, 16, 32 and then 60 s. `retryNow(id)` retries at once, from a tile's button or a light's "Connect".
+- **Follows the app lifecycle:** `pause()` stops retries when the app goes to the background, and `resume()` reconnects.
+- **Updates the store:** when a light comes online, it records the light's name, MAC, config and color, used for offline tiles and for export.
+- **Sends to groups:** `sendTo(macs, op)` sends one op to many lights in parallel. It returns the MACs it reached, and the group panel lists the rest as "Not reached".
+- **Forgets:** when a light is removed from the store, its connection is disconnected and disposed.
+
+## `ota_service.dart` — `OtaService`
+
+`run(image, version, progress)` follows the OTA steps in [../protocol.md](../protocol.md#ota):
+1. Subscribe to `ota_ctrl`.
+2. Send `begin` with the size and SHA-256, then wait for `ready` and its chunk size.
+3. Stream `ota_data` packets, written without response. The app never runs more than 16 KB ahead of the last `ack`. Acks are counted as they arrive and polled, so an early ack is never missed.
+4. Wait for the final ack, send `end`, and wait for `ok`.
+
+`cancel()` sends `abort` at the next chunk. Errors from the device become `OtaException` with a message for the user, and so do timeouts (15 s per ack, 30 s for `ok`).
