@@ -44,6 +44,8 @@ flutter build apk --release
 
 For a release build, set up signing in `android/app/build.gradle.kts`; the template uses the debug key. Replace the placeholder application ID `com.lightcontrol.light_control` with your own before publishing.
 
+`compileSdk` is pinned to 37 in `android/app/build.gradle.kts` because `permission_handler_android` will not build against API 36 (Flutter's default). Install the Android 37 platform with `sdkmanager "platforms;android-37.0"`. `flutter build apk --debug` is verified to build; the first build downloads Gradle and takes about 25 minutes, later builds under a minute.
+
 **Bluetooth does not work in the Android emulator.** Use a real phone.
 
 ### Bundled firmware

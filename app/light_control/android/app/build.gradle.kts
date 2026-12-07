@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.lightcontrol.light_control"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android needs API 37 to compile against.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
