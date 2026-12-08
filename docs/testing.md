@@ -4,7 +4,7 @@
 
 ### App: `cd app/light_control && flutter test`
 
-104 tests, no radio needed. BLE is replaced by `test/fake_link.dart`, and scanning by a `FakeScanner` in `test/connection_test.dart`.
+107 tests, no radio needed. BLE is replaced by `test/fake_link.dart`, and scanning by a `FakeScanner` in `test/connection_test.dart`.
 
 | File | Covers |
 |---|---|

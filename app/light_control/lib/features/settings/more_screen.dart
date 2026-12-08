@@ -6,7 +6,6 @@ import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
 import '../../widgets/lc_logo.dart';
 import '../transfer/transfer_screen.dart';
-import '../widget/home_widget_bridge.dart';
 
 /// Settings: appearance, backups, home-screen widget, help.
 class MoreScreen extends StatelessWidget {
@@ -20,10 +19,6 @@ class MoreScreen extends StatelessWidget {
       listenable: scope.store,
       builder: (context, _) {
         final store = scope.store;
-        final target = store.widgetTarget;
-        final targetName = target == null
-            ? 'Not set'
-            : store.groups.where((g) => g.id == target).firstOrNull?.name ?? store.lightByMac(target)?.name ?? 'Not set';
         return ListView(
           padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s5, Lc.s4, 108),
           children: [
@@ -104,13 +99,15 @@ class MoreScreen extends StatelessWidget {
             ),
             const SizedBox(height: Lc.s4),
             Panel(
-              title: 'Home-screen widget',
+              title: 'Home-screen widgets',
               child: ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.widgets_outlined),
-                title: const Text('Widget controls'),
-                subtitle: Text(targetName),
-                onTap: () => pickWidgetTarget(context),
+                title: const Text('Light Control and Light Control power'),
+                subtitle: Text(
+                  'Add them from your home screen\'s widget list. Each one asks which light or group it controls; long-press it to change that.',
+                  style: LcText.small.copyWith(color: p.textSecondary),
+                ),
               ),
             ),
             const SizedBox(height: Lc.s4),

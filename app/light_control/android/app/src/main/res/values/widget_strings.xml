@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_description">Turn a light or group on and off, or pick a preset</string>
+    <string name="widget_description">Turn a light or group on and off, set its brightness, or pick a preset</string>
+    <string name="power_widget_description">One button: tap to turn a light or group on or off</string>
+    <string name="power_widget_label">Light Control power</string>
 </resources>

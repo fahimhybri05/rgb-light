@@ -103,7 +103,7 @@ Cross-light overview showing every known light's daily schedule and light wave s
 - **Appearance:** Theme selector (**Dark**, **Light**, **System**) and **Time format** (**24-hour**, the default, or **12-hour (AM/PM)**). The time format applies to every time in the app at once: schedules, the wave chart and editor, time pickers (an AM/PM toggle and wheel appear on the 12-hour clock), the Device page clock, sunrise and sunset, routines and template descriptions. It is a display setting only; the lights keep 24-hour time.
 - **Aquarium:** an **Aquarium mode** switch, off by default and saved with the app's other settings, so it survives a restart. On, the app shows the aquarium tools: the **Feed** button on the light page and **Feed all** on a group, the **Algae control** card, the **Moon** toggle in the wave editor, the warning when a wave gives more than 8 hours of light, and the aquarium wave templates (planted tanks, fish tanks, reef and special). Off, it is a plain RGB light control: those are hidden and the editor offers the everyday templates (**Every day** and **Mood**). A feed or algae control that is already running still shows its Stop control, and the Moon toggle still shows for a wave that uses it, so each can be turned off. The lights themselves do not know the mode.
 - **Back up and move:** Export settings, Import settings.
-- **Home-screen widget:** Choose the light or group the widget controls.
+- **Home-screen widgets:** says how to add them; each widget picks its own light or group.
 - **Help:** Pairing PIN, forgotten PIN (8 s BOOT button reset), out-of-reach tips.
 - **Open-source licenses** (with `LcLogo` application icon).
 
@@ -122,4 +122,13 @@ Cross-light overview showing every known light's daily schedule and light wave s
 Lights running firmware 2.2.2 ask for the time in their advertisement when they have no date (after a power cut) or were not set for 24 h. The app registers a background Bluetooth scan for that flag (`lib/ble/background_clock.dart`, started by `ConnectionManager.connectAll()`). Android keeps it running with the app closed and wakes `TimeSyncReceiver` (`android/.../TimeSync.kt`) when a light asks. It connects only to bonded lights, writes the `time` op (time, date and the phone's POSIX time zone rule, a port of `core/time_zone.dart`) and disconnects, at most once per light every 5 minutes. No Flutter engine starts. `TimeSyncBootReceiver` registers the scan again after a reboot, an app update or Bluetooth turned back on.
 
 Limits: a force stop from Android settings removes the scan until the app is opened again; some phones' battery savers can delay it; iOS has no such scan, so there the clock is set when the app connects.
+
+## Home-screen widgets (Android)
+
+Two widgets, both added from the launcher's widget list. Adding one opens a picker (`WidgetConfigActivity`) for the light or group it controls; long-press a widget to pick again. Widgets placed before this asked use the old shared target.
+
+- **Light Control (4×2):** the orb in the light's color, the name and a status line ("On · 60 %", "Off", "2 of 3 on", "Out of reach"); buttons **On**, **Off**, **−** and **+** (10 % steps from the brightness in force; this pauses the wave, as on the light page), **Wave** (resume), presets **1–4**, and **Feed** in aquarium mode (the feed length and brightness last picked in the app). Tapping the name opens the app.
+- **Light Control power (1×1):** a round button in the light's color, dim when off, with the name under it. A tap turns the light on or off; a group turns all off when any is on, otherwise all on.
+
+Android draws the widgets natively (`LightWidgetProvider.kt`) from values in home_widget's preferences: the list of lights and groups and the aquarium mode, written by the app while it runs (`WidgetBridge`), and each light's last known state (`lc_light_<mac>`). A button runs `widgetCallback()` in a background Dart isolate, also with the app closed: it connects to each light of the target, reads its state, writes one command, reads the state back and disconnects, then the widgets redraw. The background clock sync also refreshes a light's state when it connects.
 

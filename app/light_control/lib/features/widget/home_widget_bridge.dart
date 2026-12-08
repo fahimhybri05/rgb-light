@@ -1,24 +1,34 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:universal_ble/universal_ble.dart';
 
-import '../../app_scope.dart';
 import '../../ble/connection_manager.dart';
 import '../../ble/protocol.dart';
 import '../../data/store.dart';
-import '../../theme/app_theme.dart';
-import '../../theme/tokens.dart';
+import '../../models/light_state.dart';
 
-/// Android widget provider class (android/app/src/main/kotlin/.../LightWidgetProvider.kt).
-const _androidWidget = 'com.lightcontrol.light_control.LightWidgetProvider';
+/// Android widget providers (android/app/src/main/kotlin/.../LightWidgetProvider.kt):
+/// the 4x2 one with buttons and the 1x1 power button. Android draws them from
+/// the values written here; each widget keeps its own light or group, picked
+/// when it is added (WidgetConfigActivity).
+const _androidWidgets = [
+  'com.lightcontrol.light_control.LightWidgetProvider',
+  'com.lightcontrol.light_control.PowerWidgetProvider',
+];
 
-/// The widget acts on one light or one group, chosen in More > Home-screen widget.
-/// Its buttons send `lightcontrol://power?on=1`, `lightcontrol://power?on=0` and
-/// `lightcontrol://preset?n=1..4` to [widgetCallback].
+Future<void> _redraw() async {
+  for (final w in _androidWidgets) {
+    await HomeWidget.updateWidget(qualifiedAndroidName: w);
+  }
+}
+
+/// While the app runs: keep the widgets' list of lights and groups, each
+/// light's state and the aquarium mode up to date. The values and their
+/// format are listed in LightWidgetProvider.kt (WidgetData).
 class WidgetBridge {
   final AppStore store;
   final ConnectionManager lights;
@@ -28,7 +38,7 @@ class WidgetBridge {
   String _last = '';
 
   void start() {
-    if (kIsWeb) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     store.addListener(_changed);
     lights.addListener(_changed);
     _changed();
@@ -45,128 +55,153 @@ class WidgetBridge {
     _debounce = Timer(const Duration(milliseconds: 500), _push);
   }
 
-  /// Write what the widget shows: title, status line, color.
   Future<void> _push() async {
-    final t = targetMacs(store);
-    final title = targetName(store) ?? 'Choose a light';
-    var on = 0, rgb = 0xFFD9A8;
-    for (final mac in t) {
-      final s = lights.byMac(mac)?.state;
-      if (s == null) continue;
-      if (s.on) {
-        on++;
-        rgb = s.shownRgb;
-      }
+    final data = <String, String>{
+      'lc_targets': jsonEncode(widgetTargets(store)),
+      'lc_default': store.widgetTarget ?? '',
+      'lc_aquarium': store.aquarium ? '1' : '0',
+    };
+    for (final l in store.lights.where((l) => l.mac.isNotEmpty)) {
+      final c = lights.byMac(l.mac);
+      final s = c?.state;
+      // a light the app cannot reach keeps what the widget knew of it
+      if (s == null || c == null || !c.isOnline) continue;
+      data['lc_light_${l.mac.toLowerCase()}'] = jsonEncode(widgetLight(s));
     }
-    final status = t.isEmpty
-        ? 'Open Light Control to set up'
-        : t.length == 1
-            ? (on == 1 ? 'On' : 'Off')
-            : '$on of ${t.length} on';
-    final key = '$title|$status|$rgb';
+    final key = jsonEncode(data);
     if (key == _last) return;
     _last = key;
     try {
-      await HomeWidget.saveWidgetData<String>('lc_title', title);
-      await HomeWidget.saveWidgetData<String>('lc_status', status);
-      await HomeWidget.saveWidgetData<int>('lc_color', 0xFF000000 | rgb);
-      await HomeWidget.updateWidget(qualifiedAndroidName: _androidWidget);
+      for (final e in data.entries) {
+        await HomeWidget.saveWidgetData<String>(e.key, e.value);
+      }
+      await _redraw();
     } catch (_) {
-      // no widget support on this platform yet (iOS: planned)
+      // no widget support on this platform (iOS: planned)
     }
   }
 }
 
-List<String> targetMacs(AppStore store) {
-  final t = store.widgetTarget;
+/// Every light and group a widget can control: {"id","name","macs","group"}.
+List<Map<String, dynamic>> widgetTargets(AppStore store) => [
+      for (final l in store.lights.where((l) => l.mac.isNotEmpty))
+        {'id': l.mac, 'name': l.name, 'macs': [l.mac], 'group': false},
+      for (final g in store.groups)
+        {'id': g.id, 'name': g.name, 'macs': [for (final m in g.members) if (store.lightByMac(m) != null) m], 'group': true},
+    ];
+
+/// What a widget shows of one light.
+Map<String, dynamic> widgetLight(LightState s, {bool reach = true}) => {
+      'on': s.on ? 1 : 0,
+      'rgb': s.shownRgb,
+      'br': s.brightNow,
+      'reach': reach ? 1 : 0,
+      't': DateTime.now().millisecondsSinceEpoch,
+    };
+
+/// The lights of a widget's target: a light's MAC or a group's id.
+List<String> targetMacs(AppStore store, [String? target]) {
+  final t = (target == null || target.isEmpty) ? store.widgetTarget : target;
   if (t == null) return const [];
   final g = store.groups.where((g) => g.id == t).firstOrNull;
   if (g != null) return g.members;
   return store.lightByMac(t) != null ? [t] : const [];
 }
 
-String? targetName(AppStore store) {
-  final t = store.widgetTarget;
-  if (t == null) return null;
-  return store.groups.where((g) => g.id == t).firstOrNull?.name ?? store.lightByMac(t)?.name;
-}
-
-/// Choose what the widget controls.
-Future<void> pickWidgetTarget(BuildContext context) async {
-  final store = AppScope.of(context).store;
-  final picked = await showModalBottomSheet<String>(
-    context: context,
-    builder: (c) {
-      final p = Lc.of(c);
-      return ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s5),
-        children: [
-          Text('Widget controls', style: LcText.title.copyWith(color: p.textPrimary)),
-          const SizedBox(height: Lc.s2),
-          Text('Add the Light Control widget from your home screen\'s widget list.', style: LcText.small.copyWith(color: p.textSecondary)),
-        const SizedBox(height: Lc.s3),
-        for (final g in store.groups)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.workspaces_outline),
-            title: Text(g.name),
-            subtitle: Text('Group of ${g.members.length}'),
-            onTap: () => Navigator.pop(c, g.id),
-          ),
-        for (final l in store.lights.where((l) => l.mac.isNotEmpty))
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: CircleAvatar(radius: 10, backgroundColor: l.lastColor),
-            title: Text(l.name),
-            onTap: () => Navigator.pop(c, l.mac),
-          ),
-      ],
-    );
-    },
-  );
-  if (picked != null) store.setWidgetTarget(picked);
-}
-
-/// Runs in a background isolate when a widget button is tapped: connect to each
-/// target light, write one command, disconnect. The phone must already be
-/// paired with the lights (bonded), which the app did when they were added.
+/// Runs in a background isolate when a widget button is tapped. Its URI is
+/// `lightcontrol://<action>?...&t=<target>`; actions: power?on=0|1, toggle,
+/// bright?d=±10, preset?n=1..4, wave (resume), feed. Connects to each light
+/// of the target, reads its state, writes one command, reads the state back
+/// for the widget, and disconnects. The phone must already be paired with the
+/// lights (bonded), which the app did when they were added.
 @pragma('vm:entry-point')
 Future<void> widgetCallback(Uri? uri) async {
   if (uri == null) return;
   DartPluginRegistrant.ensureInitialized();
   final store = AppStore(FileBackend());
   await store.load();
-  final Map<String, dynamic> op;
-  switch (uri.host) {
-    case 'power':
-      op = Protocol.setPower(uri.queryParameters['on'] == '1');
-    case 'preset':
-      op = Protocol.usePreset(int.tryParse(uri.queryParameters['n'] ?? '') ?? 1);
-    default:
-      return;
+  final q = uri.queryParameters;
+  final macs = targetMacs(store, q['t']).where((m) => store.lightByMac(m) != null).toList();
+  if (macs.isEmpty) return;
+
+  Future<LightState?> readState(String id) async {
+    final v = Protocol.parseStateOrError(await UniversalBle.read(id, LcUuids.service, LcUuids.state));
+    return v is LightState ? v : null;
   }
-  final ids = targetMacs(store).map((m) => store.lightByMac(m)?.id).whereType<String>().toList();
-  var succeeded = 0;
-  await Future.wait(ids.map((id) async {
+
+  // 1: connect to all and read their state (toggle needs all of them)
+  final before = <String, LightState?>{};
+  final reached = <String>[];
+  await Future.wait(macs.map((mac) async {
+    final id = store.lightByMac(mac)!.id;
     try {
       await UniversalBle.connect(id, timeout: const Duration(seconds: 8));
       await UniversalBle.discoverServices(id);
-      await UniversalBle.write(id, LcUuids.service, LcUuids.command, Protocol.encode(op));
-      succeeded++;
+      before[mac] = await readState(id);
+      reached.add(mac);
     } catch (_) {
-      // out of reach: the widget shows the old state until the app runs again
+      try {
+        await UniversalBle.disconnect(id);
+      } catch (_) {}
+    }
+  }));
+
+  // a group toggles together: all off when any is on, else all on
+  final anyOn = before.values.any((s) => s?.on == true);
+  Map<String, dynamic>? opFor(LightState? s) {
+    switch (uri.host) {
+      case 'power':
+        return Protocol.setPower(q['on'] == '1');
+      case 'toggle':
+        return Protocol.setPower(!anyOn);
+      case 'bright':
+        final d = int.tryParse(q['d'] ?? '') ?? 0;
+        final now = (s?.on ?? false) ? s!.brightNow : 0;
+        if (d < 0 && now == 0) return null; // already off: dimmer does nothing
+        return Protocol.setBrightness((now + d).clamp(1, 100));
+      case 'preset':
+        return Protocol.usePreset((int.tryParse(q['n'] ?? '') ?? 1).clamp(1, 4));
+      case 'wave':
+        return Protocol.waveResume();
+      case 'feed':
+        return Protocol.feed(store.feedMinutes, store.feedBright);
+    }
+    return null;
+  }
+
+  // 2: write, read back, disconnect
+  await Future.wait(macs.map((mac) async {
+    final id = store.lightByMac(mac)!.id;
+    final key = 'lc_light_${mac.toLowerCase()}';
+    if (!reached.contains(mac)) {
+      await _markOutOfReach(key);
+      return;
+    }
+    try {
+      final op = opFor(before[mac]);
+      LightState? after = before[mac];
+      if (op != null) {
+        await UniversalBle.write(id, LcUuids.service, LcUuids.command, Protocol.encode(op));
+        await Future.delayed(const Duration(milliseconds: 250)); // the light updates its state value
+        after = await readState(id) ?? after;
+      }
+      if (after != null) await HomeWidget.saveWidgetData<String>(key, jsonEncode(widgetLight(after)));
+    } catch (_) {
+      await _markOutOfReach(key);
     } finally {
       try {
         await UniversalBle.disconnect(id);
       } catch (_) {}
     }
   }));
-  final status = succeeded == 0
-      ? 'Light out of reach'
-      : uri.host == 'power'
-          ? (op['on'] == 1 ? 'Turned on' : 'Turned off')
-          : 'Preset ${op['n']}';
-  await HomeWidget.saveWidgetData<String>('lc_status', status);
-  await HomeWidget.updateWidget(qualifiedAndroidName: _androidWidget);
+  await _redraw();
+}
+
+Future<void> _markOutOfReach(String key) async {
+  Map<String, dynamic> old = {};
+  try {
+    final s = await HomeWidget.getWidgetData<String>(key);
+    if (s != null) old = Map<String, dynamic>.from(jsonDecode(s) as Map);
+  } catch (_) {}
+  await HomeWidget.saveWidgetData<String>(key, jsonEncode({...old, 'reach': 0, 't': DateTime.now().millisecondsSinceEpoch}));
 }

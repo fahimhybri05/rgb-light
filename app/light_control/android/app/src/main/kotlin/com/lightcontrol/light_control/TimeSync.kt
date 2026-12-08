@@ -45,6 +45,7 @@ object TimeSync {
     private const val NEEDS_TIME = 0x02 // byte 3 of the advert, 1 of the payload after the company ID
     val SERVICE: UUID = UUID.fromString("4c430001-f8b6-4b18-8302-fd5fe540b5b4")
     val COMMAND: UUID = UUID.fromString("4c430003-f8b6-4b18-8302-fd5fe540b5b4")
+    val STATE: UUID = UUID.fromString("4c430002-f8b6-4b18-8302-fd5fe540b5b4")
 
     fun allowed(ctx: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -234,10 +235,11 @@ private class TimeWriter(
 ) : BluetoothGattCallback() {
     private var gatt: BluetoothGatt? = null
     private var over = false
+    private var ok = false // the time was written
     private val main = Handler(Looper.getMainLooper())
 
     fun start() {
-        main.postDelayed({ end(false) }, 15_000)
+        main.postDelayed({ end(ok) }, 15_000)
         gatt = device.connectGatt(ctx, false, this, BluetoothDevice.TRANSPORT_LE)
         if (gatt == null) end(false)
     }
@@ -286,7 +288,28 @@ private class TimeWriter(
     }
 
     override fun onCharacteristicWrite(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
-        end(status == BluetoothGatt.GATT_SUCCESS)
+        if (status != BluetoothGatt.GATT_SUCCESS) return end(false)
+        ok = true
+        // while connected anyway, read the state for the home-screen widgets
+        val st = g.getService(TimeSync.SERVICE)?.getCharacteristic(TimeSync.STATE)
+        if (st == null || !g.readCharacteristic(st)) end(true)
+    }
+
+    @Deprecated("Android 12 and older")
+    override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
+        @Suppress("DEPRECATION")
+        gotState(ch.value, status)
+    }
+
+    override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) =
+        gotState(value, status)
+
+    private fun gotState(value: ByteArray?, status: Int) {
+        if (status == BluetoothGatt.GATT_SUCCESS && value != null) {
+            WidgetData.saveLight(ctx, device.address, String(value))
+            WidgetData.updateAll(ctx)
+        }
+        end(true)
     }
 }
 

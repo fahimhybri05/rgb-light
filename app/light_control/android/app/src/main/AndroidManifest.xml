@@ -53,6 +53,26 @@
             <meta-data android:name="android.appwidget.provider"
                 android:resource="@xml/light_widget_info" />
         </receiver>
+        <!-- 1x1 widget: one power button in the light's color -->
+        <receiver android:name=".PowerWidgetProvider"
+            android:label="@string/power_widget_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/power_widget_info" />
+        </receiver>
+        <!-- Picks the light or group of a widget being added or reconfigured -->
+        <activity android:name=".WidgetConfigActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
         <!-- Widget buttons run Dart code in the background (home_widget) -->
         <receiver android:name="es.antonborri.home_widget.HomeWidgetBackgroundReceiver"
             android:exported="true">

@@ -23,7 +23,7 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
   - factory reset, forget
 - **Settings & Backup:** Dark/Light/System theme, 24-hour / 12-hour (AM/PM) clock display, export and import settings as a JSON file
 - **Firmware update** over Bluetooth, with the firmware image bundled in the app or picked from a file
-- **Android home-screen widget:** on, off and presets for a chosen light or group
+- **Android home-screen widgets:** a 4×2 one (on, off, dimmer, brighter, resume wave, presets 1–4, Feed in aquarium mode) and a 1×1 power button, each for its own light or group, with live color and status
 
 ## Requirements
 
@@ -37,7 +37,7 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
 cd app/light_control
 flutter pub get
 flutter analyze          # no issues expected
-flutter test             # 104 tests
+flutter test             # 107 tests
 flutter run              # on a USB-connected phone
 flutter build apk --release
 ```
