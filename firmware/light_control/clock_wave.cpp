@@ -142,7 +142,9 @@ void setClock(uint32_t secOfDay) {
 
 void setClockUtc(uint32_t utc, const char* tz) {
   if (tz && *tz && strcmp(tz, tzRule)) {
+    portENTER_CRITICAL(&clockLock);    // info (host task) copies it under the lock
     strlcpy(tzRule, tz, sizeof(tzRule));
+    portEXIT_CRITICAL(&clockLock);
     prefs.putString("tz", tzRule);
   }
   setenv("TZ", tzRule, 1);
@@ -181,7 +183,13 @@ bool clockDate(char* buf, size_t size) {
   return true;
 }
 
-const char* clockTz() { return tzRule; }
+// A copy, taken under the lock: info reads it from the BLE host task while a
+// time op may be changing it in loop()
+void clockTz(char* out, size_t size) {
+  portENTER_CRITICAL(&clockLock);
+  strlcpy(out, tzRule, size);
+  portEXIT_CRITICAL(&clockLock);
+}
 
 String hhmm(uint16_t minutes) {
   char buf[8];
@@ -746,7 +754,9 @@ void checkSchedule() {
   if (!clockSet) return;
   int now = clockNowMs() / 60000;
   if (now == lastMin) return;
-  if (!dateKnown && lastMin >= 0 && now < lastMin) wraps++;
+  // A new day only when the time jumps back by more than 12 h (23:59 -> 00:00);
+  // a small backward correction from a phone is not a new day
+  if (!dateKnown && lastMin >= 0 && lastMin - now > 720) wraps++;
   int32_t day = wraps;
   if (dateKnown) {
     struct tm t;

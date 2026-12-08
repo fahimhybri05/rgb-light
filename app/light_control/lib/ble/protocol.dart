@@ -82,10 +82,11 @@ class Protocol {
   }
 
   static LightState parseState(Map<String, dynamic> j) {
-    int n(String k, int d) => (j[k] as num?)?.toInt() ?? d;
+    int n(String k, int d) => j[k] is num ? (j[k] as num).toInt() : d;
     final p = <PresetSwatch>[];
-    for (final e in (j['p'] as List? ?? const [])) {
-      if (e is List && e.length >= 2) {
+    final raw = j['p'];
+    for (final e in (raw is List ? raw : const [])) {
+      if (e is List && e.length >= 2 && e[1] is num) {
         p.add(PresetSwatch(int.tryParse('${e[0]}', radix: 16) ?? 0, (e[1] as num).toInt()));
       }
     }
@@ -217,9 +218,18 @@ class Protocol {
 
   /// Apply a whole config. Leave out the name when copying to another light.
   /// The waves are not part of it: they go to the wave characteristics.
+  ///
+  /// The light refuses the whole op when the name is empty or over 20 bytes,
+  /// and says so only later in a notify. So the name is cut to fit, and left
+  /// out when nothing is left of it; the rest of the config still applies.
   static Map<String, dynamic> config(LightConfig c, {bool withName = false}) {
     final m = c.toJson()..remove('waves');
-    if (!withName) m.remove('name');
+    final name = withName ? fitName(c.name) : '';
+    if (name.isEmpty) {
+      m.remove('name');
+    } else {
+      m['name'] = name;
+    }
     return {'op': 'config', ...m};
   }
 

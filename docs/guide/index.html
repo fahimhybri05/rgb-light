@@ -145,7 +145,6 @@ footer { max-width: 1180px; margin: 0 auto; padding: 32px 6vw 64px; color: var(-
     <li><a href="#aquarium">Aquarium mode</a></li>
     <li><a href="#widgets">Home-screen widgets</a></li>
     <li><a href="#device">Device settings</a></li>
-    <li><a href="#firmware">Firmware updates</a></li>
     <li><a href="#settings">App settings and backup</a></li>
     <li><a href="#clock">The light's clock</a></li>
     <li><a href="#help">Troubleshooting</a></li>
@@ -412,31 +411,14 @@ footer { max-width: 1180px; margin: 0 auto; padding: 32px 6vw 64px; color: var(-
     <dt>Find this light</dt><dd>It blinks white for 3 seconds.</dd>
     <dt>Copy settings to other lights</dt><dd>Sends this light's presets, schedule and light wave to other connected lights. Their names stay as they are.</dd>
     <dt>Change PIN</dt><dd>A new 6-digit pairing PIN. Other phones paired with the light must pair again.</dd>
-    <dt>Update firmware</dt><dd>See <a href="#firmware">Firmware updates</a>.</dd>
     <dt>About this light</dt><dd>Firmware and protocol version, time running, the reason for the last restart, the light's clock, phones connected, Bluetooth address and free memory.</dd>
     <dt>Restore factory settings</dt><dd>After a confirmation: default color, presets, schedule and wave, no location, no algae control, and the default name. The pairing PIN stays.</dd>
     <dt>Forget this light</dt><dd>Removes it from the app; the light keeps its settings.</dd>
   </dl>
   <div class="shots">
-    <figure><a href="img/light-device.webp"><img src="img/light-device.webp" alt="Device tab: Name, Find this light, Copy settings, Change PIN, Update firmware" loading="lazy"></a><figcaption>Device tab.</figcaption></figure>
+    <figure><a href="img/light-device.webp"><img src="img/light-device.webp" alt="Device tab: Name, Find this light, Copy settings, Change PIN" loading="lazy"></a><figcaption>Device tab.</figcaption></figure>
     <figure><a href="img/light-device-2.webp"><img src="img/light-device-2.webp" alt="About this light: firmware 2.2.2, running for 10 minutes, last restart Power On, clock, phones connected, address, free memory" loading="lazy"></a><figcaption>About this light, factory reset and forget.</figcaption></figure>
     <figure><a href="img/pin.webp"><img src="img/pin.webp" alt="Change PIN dialog with a 6-digit field" loading="lazy"></a><figcaption>Change PIN.</figcaption></figure>
-  </div>
-</section>
-
-<!-- ======================================================= -->
-<section id="firmware">
-  <h2>Firmware updates</h2>
-  <div class="split">
-    <div>
-      <p>The app carries the latest firmware for the lights. <strong>Update firmware</strong> on the Device tab shows the installed and the new version; <strong>Install update</strong> sends it over Bluetooth. You can also pick a <code>.bin</code> file.</p>
-      <ul>
-        <li>It takes 2 to 4 minutes. The light keeps working until it restarts at the end.</li>
-        <li>The screen stays awake during the update; keep the phone near the light.</li>
-        <li>If anything goes wrong, the light keeps its current firmware. A new version that does not start properly is replaced by the old one automatically at the next restart.</li>
-      </ul>
-    </div>
-    <figure><a href="img/ota.webp"><img src="img/ota.webp" alt="Update firmware screen: installed 2.2.2, new 2.2.2 included with the app, Install update" loading="lazy"></a><figcaption>This light is already up to date.</figcaption></figure>
   </div>
 </section>
 
@@ -484,7 +466,7 @@ footer { max-width: 1180px; margin: 0 auto; padding: 32px 6vw 64px; color: var(-
     <dt>The wave or schedule did nothing after a power cut</dt>
     <dd>The light had no clock yet. Open the app near the light, or wait for the phone to set it in the background (Android). See <a href="#clock">The light's clock</a>.</dd>
     <dt>A feature is missing for one light</dt>
-    <dd>Older firmware lacks newer features: the wave tab then says which firmware the light runs, and Feed, algae control and moonlight need 2.2.1 or newer. Update it from the Device tab.</dd>
+    <dd>Older firmware lacks newer features: the wave tab then says which firmware the light runs, and Feed, algae control and moonlight need 2.2.1 or newer. The app cannot update a light's firmware in this version.</dd>
   </dl>
 </section>
 

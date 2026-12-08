@@ -55,7 +55,11 @@ class _LightsTabState extends State<LightsTab> {
         final store = scope.store;
         final group = store.groups.where((g) => g.id == _group).firstOrNull;
         final lights = group == null ? store.lights : scope.lights.membersOf(group);
-        final lit = store.lights.where((l) => scope.lights.maybe(l.id)?.state?.on == true).length;
+        // Count only lights in reach: a lost link keeps its last state.
+        final lit = store.lights.where((l) {
+          final c = scope.lights.maybe(l.id);
+          return c != null && c.isOnline && c.state?.on == true;
+        }).length;
         final anyOnline = store.lights.any((l) => scope.lights.maybe(l.id)?.isOnline == true);
         final anyBusy = store.lights.any((l) {
           final st = scope.lights.maybe(l.id)?.status;
@@ -134,7 +138,7 @@ class _LightsTabState extends State<LightsTab> {
                 ),
               ),
             ),
-            if (store.lights.isNotEmpty) SliverToBoxAdapter(child: _groupChips(store)),
+            if (store.lights.isNotEmpty) SliverToBoxAdapter(child: _groupChips(store, group?.id)),
             if (store.scenes.isNotEmpty && group == null)
               SliverToBoxAdapter(child: _QuickScenes(scenes: store.scenes)),
             const SliverToBoxAdapter(child: _BluetoothNotice()),
@@ -146,7 +150,7 @@ class _LightsTabState extends State<LightsTab> {
                     ? const SizedBox.shrink()
                     : Padding(
                         padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s2, Lc.s4, Lc.s2),
-                        child: GroupPanel(group: group),
+                        child: GroupPanel(key: ValueKey(group.id), group: group),
                       ),
               ),
             ),
@@ -192,7 +196,9 @@ class _LightsTabState extends State<LightsTab> {
     );
   }
 
-  Widget _groupChips(AppStore store) {
+  /// [selected] is the group that still exists; a deleted or replaced group
+  /// falls back to "All lights".
+  Widget _groupChips(AppStore store, String? selected) {
     final p = Lc.of(context);
     final groups = store.groups;
     Widget chip(String label, bool selected, VoidCallback onTap, {VoidCallback? onLong}) => Padding(
@@ -223,9 +229,9 @@ class _LightsTabState extends State<LightsTab> {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: Lc.s4, vertical: Lc.s1),
         children: [
-          chip('All lights', _group == null, () => setState(() => _group = null)),
+          chip('All lights', selected == null, () => setState(() => _group = null)),
           for (final g in groups)
-            chip(g.name, _group == g.id, () => setState(() => _group = g.id),
+            chip(g.name, selected == g.id, () => setState(() => _group = g.id),
                 onLong: () => showGroupEditor(context, group: g)),
           ActionChip(
             label: const Text('New group'),

@@ -18,6 +18,7 @@ import '../../widgets/glass_card.dart';
 import '../../widgets/lc_logo.dart';
 import '../../widgets/light_orb.dart';
 import '../../widgets/wave_chart.dart';
+import '../ota/ota_flag.dart';
 import '../ota/ota_screen.dart';
 import 'location_sheet.dart';
 import 'wave_controls.dart';
@@ -64,7 +65,10 @@ class _WaveScreenState extends State<WaveScreen> {
   bool get _adv => _conn.supportsWeek; // weekdays, sun points, styles, shapes
 
   bool get _dirty => _week != _saved;
-  bool get _canSave => _conn.isOnline && _conn.supportsWave && _dirty && !_saving;
+  // Never save while the light's own waves are unknown: the editor would
+  // hold default waves and write them over the real ones.
+  bool get _canSave => _conn.isOnline && _conn.supportsWave && _conn.wavesKnown && _dirty && !_saving;
+  bool _reading = false; // reading the waves from the light
   int get _own {
     final s = _conn.state;
     return s == null ? 0xFFFFFF : s.r << 16 | s.g << 8 | s.b;
@@ -81,7 +85,20 @@ class _WaveScreenState extends State<WaveScreen> {
     _slot = _todaySlot();
     _conn.addListener(_onConn);
     _clock = Timer.periodic(const Duration(seconds: 1), (_) => setState(() => _nowSec = _secondsNow()));
-    if (_conn.isOnline && _conn.supportsWave) _conn.readWave().catchError((_) => null);
+    if (_conn.isOnline && _conn.supportsWave) {
+      _reading = true; // no setState here: the first build follows
+      _readWave();
+    }
+  }
+
+  /// Read the waves again. A failed read (including a [FormatException] for a
+  /// slot that cannot be decoded) leaves [LightConnection.wavesKnown] false,
+  /// and the notice says so.
+  Future<void> _readWave() async {
+    try {
+      await _conn.readWave();
+    } catch (_) {}
+    if (mounted) setState(() => _reading = false);
   }
 
   /// The slot the light runs today, or the first one.
@@ -252,6 +269,11 @@ class _WaveScreenState extends State<WaveScreen> {
     const perTick = 86400 / (12000 / 80);
     setState(() => _playSec = 0);
     _play = Timer.periodic(tick, (_) {
+      // Points removed while playing (remove all, undo, another slot): stop.
+      if (_w.points.isEmpty) {
+        _stopPlay();
+        return;
+      }
       final s = (_playSec ?? 0) + perTick;
       if (s >= 86400) {
         _stopPlay();
@@ -264,6 +286,11 @@ class _WaveScreenState extends State<WaveScreen> {
         _conn.send(Protocol.preview(curve.at(s)!.round(), rgb: rgb, ms: 600), key: 'preview').catchError((_) {});
       }
     });
+  }
+
+  /// Stop playback if it runs; leaves a live preview alone otherwise.
+  void _stopPlayIfRunning() {
+    if (_play != null) _stopPlay();
   }
 
   void _stopPlay({bool silent = false}) {
@@ -295,6 +322,7 @@ class _WaveScreenState extends State<WaveScreen> {
     final i = [for (var k = 0; k < WaveProgram.slots; k++) k].firstWhere((k) => !_week[k].used && k != _slot, orElse: () => -1);
     if (i < 0) return;
     final days = _week.freeDays;
+    _stopPlayIfRunning();
     _setWeek(_week.withSlot(i, _w.copyWith(days: days)));
     setState(() => _slot = i);
     if (days == 0) toast(context, 'Pick the days for this wave. Days move here from the other waves.');
@@ -302,6 +330,7 @@ class _WaveScreenState extends State<WaveScreen> {
 
   void _removeSlot() {
     if (_slot == 0 && !_week.slots.skip(1).any((w) => w.used)) return;
+    _stopPlayIfRunning();
     final freed = _w.days;
     var week = _week.withSlot(_slot, WaveProgram.unused);
     // the freed days go to the first wave still in use
@@ -707,6 +736,7 @@ class _WaveScreenState extends State<WaveScreen> {
                         case 'revert':
                           _setWeek(_saved);
                         case 'clear':
+                          _stopPlayIfRunning();
                           _set(_w.copyWith(points: const []));
                         case 'loc':
                           _pickLocation();
@@ -739,15 +769,22 @@ class _WaveScreenState extends State<WaveScreen> {
                       if (!_conn.supportsWave && _conn.info != null)
                         _UpdateBanner(
                           lightId: widget.lightId,
-                          text: 'This light\'s firmware only knows the 24-hour wave. Update it to save this wave.',
+                          text: kOtaEnabled
+                              ? 'This light\'s firmware only knows the 24-hour wave. Update it to save this wave.'
+                              : 'This light\'s firmware is too old for this wave. It only knows the 24-hour wave.',
                         )
-                      else if (_conn.supportsWave && !_conn.supportsWeek)
+                      else if (kOtaEnabled && _conn.supportsWave && !_conn.supportsWeek)
                         _UpdateBanner(
                           lightId: widget.lightId,
                           soft: true,
                           text: 'Update the firmware for weekday waves, sunrise and sunset, smooth low dimming and pulse shapes.',
                         ),
-                      if (!_conn.isOnline) const _OfflineBanner(),
+                      if (!_conn.isOnline)
+                        const _OfflineBanner()
+                      else if (_conn.supportsWave && !_conn.wavesKnown)
+                        _NoticeBanner(
+                          text: _reading ? 'Reading the light\'s wave…' : 'Could not read the light\'s wave. Reconnect to try again.',
+                        ),
                       if (_adv) _slotBar(context),
                       Expanded(
                         child: landscape
@@ -1166,10 +1203,13 @@ class _WaveScreenState extends State<WaveScreen> {
                     avatar: i == today ? Icon(Icons.today_rounded, size: 16, color: p.textPrimary) : null,
                     label: Text(WaveDays.text(_week[i].days)),
                     tooltip: i == today ? 'Runs today' : null,
-                    onSelected: (_) => setState(() {
-                      _slot = i;
-                      _sel = null;
-                    }),
+                    onSelected: (_) {
+                      if (i != _slot) _stopPlayIfRunning();
+                      setState(() {
+                        _slot = i;
+                        _sel = null;
+                      });
+                    },
                   ),
                 ),
               if (canAdd)
@@ -1428,11 +1468,30 @@ class _UpdateBanner extends StatelessWidget {
           Expanded(
             child: Text(text, style: LcText.small.copyWith(color: p.textPrimary)),
           ),
-          TextButton(
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => OtaScreen(lightId: lightId))),
-            child: const Text('Update'),
-          ),
+          if (kOtaEnabled)
+            TextButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => OtaScreen(lightId: lightId))),
+              child: const Text('Update'),
+            ),
         ]),
+      ),
+    );
+  }
+}
+
+/// A short note above the editor, such as a wave that could not be read.
+class _NoticeBanner extends StatelessWidget {
+  final String text;
+  const _NoticeBanner({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Lc.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Lc.s4, 0, Lc.s4, Lc.s2),
+      child: GlassCard(
+        tint: p.danger.withValues(alpha: 0.12),
+        child: Text(text, style: LcText.small.copyWith(color: p.textPrimary)),
       ),
     );
   }

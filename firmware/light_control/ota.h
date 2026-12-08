@@ -8,5 +8,5 @@ void otaBegin(NimBLECharacteristic* ctrl);   // the ota_ctrl characteristic, for
 void otaControl(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu);
 void otaData(const uint8_t* data, size_t len, uint16_t conn);
 void otaDisconnected(uint16_t conn);
-void otaTick();                              // restart after a finished update
+void otaTick();                              // restart after a finished update; also runs the end step and drops an idle update
 void otaMarkValid();                         // this firmware booted fine: keep it

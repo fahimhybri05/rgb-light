@@ -12,6 +12,7 @@ import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/wave_chart.dart';
+import '../ota/ota_flag.dart';
 import '../wave/wave_screen.dart';
 
 /// The light wave at a glance: the day's curve, what it does now, and the way
@@ -124,8 +125,11 @@ class _WaveTabState extends State<WaveTab> {
         const SizedBox(height: Lc.s3),
         if (c.info != null && !c.supportsWave)
           Text(
-            'This light runs firmware ${c.info!.fw}, which only knows the 24-hour wave. '
-            'Update it from the Device tab to use points, colors and pulses.',
+            kOtaEnabled
+                ? 'This light runs firmware ${c.info!.fw}, which only knows the 24-hour wave. '
+                    'Update it from the Device tab to use points, colors and pulses.'
+                : 'This light runs firmware ${c.info!.fw}, which only knows the 24-hour wave. '
+                    'It is too old for points, colors and pulses.',
             style: LcText.small.copyWith(color: p.textSecondary),
           )
         else

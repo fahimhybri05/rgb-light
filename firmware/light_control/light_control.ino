@@ -31,6 +31,7 @@
 #include "clock_wave.h"
 #include "ble_service.h"
 #include "ota.h"
+#include <sys/time.h>
 
 // Hold BOOT for FACTORY_HOLD_MS: wipe settings, passkey and bonds, then restart
 void factoryButtonTick() {
@@ -49,6 +50,11 @@ void factoryButtonTick() {
     Serial.println("Factory reset: clearing settings, passkey and bonds");
     prefs.clear();
     bleDeleteAllBonds();
+    // The system clock survives the restart. Without the time zone it would
+    // run as UTC until a phone syncs; set it to 0 so the light starts without
+    // a date, as after a power cut.
+    struct timeval tv = {0, 0};
+    settimeofday(&tv, nullptr);
     digitalWrite(PIN_BOARD_LED, LOW);
     delay(500);
     ESP.restart();
@@ -75,6 +81,8 @@ void setup() {
   // A restart keeps the clock (only a power cut loses it), so the wave and
   // schedule carry on; "info" then reports the reset as "Task Watchdog".
   // Nothing in loop() blocks that long: OTA flash work runs in the BLE task.
+  // (Only the OTA end step runs in loop(), in otaTick(): it checks the image
+  // once, well under a second.)
   enableLoopWDT();
 }
 

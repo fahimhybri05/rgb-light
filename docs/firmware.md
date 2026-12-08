@@ -1,6 +1,6 @@
 # Light Control firmware (ESP32-C3, BLE)
 
-Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.2.3, protocol 4.
+Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.2.4, protocol 4.
 
 The firmware drives one RGB LED and is controlled over **Bluetooth Low Energy** by the Light Control app. It replaces the Wi-Fi version ([firmware-wifi.md](firmware-wifi.md), `esp_32.ino`). The light features are the same and the code for them was moved over unchanged: color, brightness, power, per-channel mix, 4 presets, daily schedule, clock, and the light wave (daylight curve and breathing pulse).
 
@@ -19,6 +19,11 @@ New in the BLE version:
   - A style for each stretch of the curve: smooth, straight or hold.
   - Pulse shapes: breathe, ramp, candle, blink and heartbeat.
   - Smooth low dimming: the CIE lightness curve with 13-bit PWM.
+- **2.2.4** (fixes from the code review of 8 December 2026):
+  - The pairing lockout now also works after the PIN is changed.
+  - Connections that are not encrypted 60 s after connecting are dropped.
+  - OTA: `begin` answers `busy` while a finished update waits for its restart or a new image is not yet confirmed; an update with no data for 30 s ends with `timeout`; the end step runs in `loop()`.
+  - The BOOT factory reset also clears the clock.
 
 Gone: the Wi-Fi access point, the web page and the HTTP API.
 
@@ -95,7 +100,7 @@ On this machine, `arduino-cli` is at `~/development/arduino/arduino-cli`.
 
 1. Flash the board and power it. The serial log shows:
    ```
-   Light Control 2.2.3, ESP32-C3, build ..., reset: Power On
+   Light Control 2.2.4, ESP32-C3, build ..., reset: Power On
    BLE "Light-1A2B" advertising, MAC a0:b1:c2:d3:1a:2b, passkey 123456
    ```
 2. In the app, tap **Add a light**, pick `Light-1A2B` and enter PIN **123456**.
@@ -138,7 +143,7 @@ A board that ran the Wi-Fi firmware keeps its color, presets, schedule and light
 
 All light state is changed from `loop()` only. BLE callbacks queue the commands, and `loop()` runs them.
 
-**Watchdog (2.2.3).** If `loop()` stops running for 5 s (a hang), the task watchdog restarts the chip. A restart keeps the clock (only a power cut loses it), so the wave and schedule carry on, and `info` reports the reset as `Task Watchdog`. Nothing in `loop()` blocks that long: OTA flash writes run in the BLE host task. The Arduino core leaves this watchdog off unless the sketch turns it on.
+**Watchdog (2.2.3).** If `loop()` stops running for 5 s (a hang), the task watchdog restarts the chip. A restart keeps the clock (only a power cut loses it), so the wave and schedule carry on, and `info` reports the reset as `Task Watchdog`. Nothing in `loop()` blocks that long: OTA flash writes run in the BLE host task. Since 2.2.4 the OTA end step (SHA-256 check and `Update.end()`, which reads the image once) runs in `loop()` through `otaTick()`; it takes well under a second. The Arduino core leaves this watchdog off unless the sketch turns it on.
 
 ### `config.h`
 
@@ -189,7 +194,8 @@ Clock (rewritten in 2.2):
   - preset times fire before the daily on/off
   - an off time wins over a preset on the same minute
   - daylight saving: each event remembers the day and minute it last ran, so the hour repeated when clocks go back does not fire it twice; events in the hour skipped when clocks go forward still run
-- `clockTick()` re-anchors the time-of-day clock (used before the light knows the date) from `loop()`. `clockNowMs()` only reads, under a lock, so the BLE task can call it while building `info`.
+  - without a date, a new day is counted only when the time of day jumps back by more than 12 h (23:59 to 00:00); a small backward correction from a phone is not a new day (2.2.4)
+- `clockTick()` re-anchors the time-of-day clock (used before the light knows the date) from `loop()`. `clockNowMs()` only reads, under a lock, so the BLE task can call it while building `info`. `clockTz()` copies the time zone rule under the same lock (2.2.4).
 - `resetReason()`, moved unchanged from `esp_32.ino`.
 
 Aquarium features (2.2.1):
@@ -242,7 +248,7 @@ The `num()` helper is the old `argOr()`: it clamps to a range, or returns the de
 - **Init** (`bleBegin()`):
   - starts NimBLE and loads the name and passkey
   - TX power 3 dBm, MTU 517
-  - security: bonding, MITM and Secure Connections, `DisplayOnly` with a static passkey
+  - security: bonding, MITM and Secure Connections, `DisplayOnly`. NimBLE's static passkey is always `123456`, whatever the PIN: NimBLE-Arduino 2.x calls `onPassKeyDisplay()` only while it is `123456`, and that callback hands out the real PIN (since 2.2.4; see Pairing)
 - **Characteristics:** every one needs an encrypted, authenticated link (`*_ENC | *_AUTHEN`).
   - `state` and `config`: values kept current by `bleTick()`
   - `info`: built at each read
@@ -259,6 +265,10 @@ The `num()` helper is the old `argOr()`: it clamps to a range, or returns the de
 - **Pairing:**
   - `onAuthenticationComplete()` drops a link that is not encrypted and authenticated.
   - Lockout: each failed passkey pairing can tell an attacker in range one bit of a fixed passkey. After 3 failures in a row, pairing uses a random passkey for 1 minute, so nothing succeeds and nothing is learned. Each new lockout doubles, up to 1 hour; a successful pairing resets it. Phones already paired reconnect with their keys and are not affected.
+  - Since 2.2.4 the lockout works with any PIN. Before, `blePinChanged()` gave NimBLE the new PIN as its static passkey; NimBLE then used it directly and never called `onPassKeyDisplay()`, where the lockout lives. Now the static passkey stays `123456` and `onPassKeyDisplay()` returns the PIN from `passkey` (or a random one while locked).
+  - Only a failure after a passkey was handed out counts. A phone whose bond was deleted on the light (PIN change, factory reset) fails to encrypt at each reconnect without any passkey; that does not count, so it cannot lock out the owner.
+  - The lockout measures time since it began, and `bleTick()` clears it once it has run out, so it cannot come back when `millis()` wraps (2.2.4; before, it could flip on after about 24.8 days without a pairing attempt).
+  - **Idle connections (2.2.4):** a connection that is still not encrypted 60 s after it connected is dropped from `loop()`. Without this, three devices that connect and never pair fill the 3 slots, advertising stops and the owner is locked out. A bonded phone encrypts within a second. A first pairing starts at the first characteristic access, right after connect, and the user has to read the PIN and type it; 30 s would be tight for that, so the limit is 60 s.
   - `blePinChanged()`, after a `pin` op, deletes every other bond and disconnects the other phones. The caller's address is taken when its command arrives, so its bond is kept even if it has disconnected since.
 
 ### `ota.h/.cpp` — firmware update
@@ -273,10 +283,13 @@ The image is written to the inactive OTA slot as it arrives, inside the BLE writ
 - **Data packets:**
   - each starts with a 4-byte offset, which must match the bytes received so far
   - the firmware acks every 16 KB and at the end
-- **`end`:**
+- **`end`:** the write callback only marks the update as ending. `otaTick()` in `loop()` then (since 2.2.4; before, all of it ran on the 4 KB host task stack):
   - compares the SHA-256
   - calls `Update.end(true)` to switch the boot slot
   - answers `ok` and restarts after 500 ms
+- The write callbacks and `otaTick()` share the update's state under a mutex. Data packets that arrive after `end` are ignored.
+- **`busy` (2.2.4):** besides a running update, `begin` is refused while a finished update waits for its restart, and while the running image is still pending (`esp_ota_get_state_partition()` on the running partition reads `ESP_OTA_IMG_PENDING_VERIFY`, the first 15 s after an update). In both cases the next OTA slot holds the image the light needs: the new one about to boot, or the old one to roll back to.
+- **Timeout (2.2.4):** `otaTick()` drops an update that has had no data packet for 30 s and answers `{"ota":"error","msg":"timeout"}`. Without it, an app killed mid-update while the phone keeps the link would block every other update with `busy`.
 - **Errors:** any error, or a disconnect, aborts the update, and the running firmware stays.
 - **Rollback:** the bootloader has rollback on. `verifyRollbackLater()` returns true, so the Arduino core leaves a new image "pending" instead of accepting it before `setup()`. `otaMarkValid()` confirms it after 15 s of running with BLE up. An image that crashes or restarts before then (a boot loop) is replaced by the previous one at the next boot. A power cut within those 15 s also rolls back; update again. Images flashed over USB are not affected.
 
@@ -298,7 +311,7 @@ All saved data is in NVS, namespace `rgb`.
 The bonds (the phones' pairing keys) are kept by NimBLE in its own NVS namespace.
 
 Not saved:
-- **The clock:** the app sets it on every connect. It survives a software restart, not a power cut.
+- **The clock:** the app sets it on every connect. It survives a software restart, not a power cut (and not a BOOT factory reset, since 2.2.4).
 - **The manual wave pause:** it is cleared at restart.
 
 ## Security
@@ -313,6 +326,7 @@ Not saved:
 Hold the **BOOT button for 8 seconds while the light is running**. The onboard LED blinks after 1 s; release before 8 s to cancel. At 8 s the firmware:
 - clears the `rgb` namespace: settings, name and passkey
 - deletes all bonds
+- sets the clock to 0 (2.2.4), so the light starts without a date, as after a power cut. Before, the clock survived the restart without the time zone: the light ran on UTC until a phone synced, then local time jumped.
 - restarts with factory settings and PIN `123456`
 
 On each phone, remove the light from the phone's Bluetooth settings, then add it again in the app.

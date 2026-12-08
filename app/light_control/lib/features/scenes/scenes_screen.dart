@@ -64,64 +64,85 @@ class ScenesScreen extends StatelessWidget {
       for (final l in online)
         if (update == null || update.entries.any((e) => e.mac == l.mac)) l.mac,
     };
-    final name = TextEditingController(text: update?.name ?? '');
-    final ok = await showModalBottomSheet<bool>(
+    // Lights in the scene that are out of reach keep their saved look.
+    final onlineMacs = {for (final l in online) l.mac};
+    final kept = [
+      if (update != null)
+        for (final e in update.entries)
+          if (!onlineMacs.contains(e.mac)) e,
+    ];
+    final keptNames = [
+      for (final e in kept) scope.store.lights.where((l) => l.mac == e.mac).firstOrNull?.name ?? e.mac,
+    ];
+    // The typed name, or null when the sheet was closed without saving.
+    final typed = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) {
-          final p = Lc.of(c);
-          return SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.85),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, MediaQuery.of(c).viewInsets.bottom + Lc.s4),
-                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Text(update == null ? 'Save current look' : 'Update "${update.name}"', style: LcText.title.copyWith(color: p.textPrimary)),
-                  const SizedBox(height: Lc.s4),
-                  TextField(
-                    controller: name,
-                    autofocus: update == null,
-                    maxLength: 24,
-                    style: LcText.body.copyWith(color: p.textPrimary),
-                    decoration: const InputDecoration(labelText: 'Scene name, like Evening'),
-                  ),
-                  Text('Lights in this scene', style: LcText.small.copyWith(color: p.textSecondary)),
-                  const SizedBox(height: Lc.s1),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final l in online)
-                            () {
-                              final st = scope.lights.of(l.id).state!;
-                              return CheckboxListTile(
-                                value: picked.contains(l.mac),
-                                onChanged: (v) => set(() => v! ? picked.add(l.mac) : picked.remove(l.mac)),
-                                title: Text(l.name, style: LcText.body.copyWith(color: p.textPrimary)),
-                                subtitle: Text(st.on ? '${st.brightNow}%' : 'Off', style: LcText.small.copyWith(color: p.textSecondary)),
-                                secondary: LightOrb(color: st.shownColor, on: st.on, brightness: st.brightNow, glow: 0.45, size: 28),
-                                contentPadding: EdgeInsets.zero,
-                                activeColor: p.brand,
-                                checkColor: Colors.white,
-                              );
-                            }(),
-                        ],
+      builder: (_) => WithTextController(
+        initial: update?.name ?? '',
+        builder: (_, name) => StatefulBuilder(
+          builder: (c, set) {
+            final p = Lc.of(c);
+            return SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.85),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, MediaQuery.of(c).viewInsets.bottom + Lc.s4),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Text(update == null ? 'Save current look' : 'Update "${update.name}"', style: LcText.title.copyWith(color: p.textPrimary)),
+                    const SizedBox(height: Lc.s4),
+                    TextField(
+                      controller: name,
+                      autofocus: update == null,
+                      maxLength: 24,
+                      style: LcText.body.copyWith(color: p.textPrimary),
+                      decoration: const InputDecoration(labelText: 'Scene name, like Evening'),
+                    ),
+                    Text('Lights in this scene', style: LcText.small.copyWith(color: p.textSecondary)),
+                    const SizedBox(height: Lc.s1),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final l in online)
+                              () {
+                                final st = scope.lights.of(l.id).state!;
+                                return CheckboxListTile(
+                                  value: picked.contains(l.mac),
+                                  onChanged: (v) => set(() => v! ? picked.add(l.mac) : picked.remove(l.mac)),
+                                  title: Text(l.name, style: LcText.body.copyWith(color: p.textPrimary)),
+                                  subtitle: Text(st.on ? '${st.brightNow}%' : 'Off', style: LcText.small.copyWith(color: p.textSecondary)),
+                                  secondary: LightOrb(color: st.shownColor, on: st.on, brightness: st.brightNow, glow: 0.45, size: 28),
+                                  contentPadding: EdgeInsets.zero,
+                                  activeColor: p.brand,
+                                  checkColor: Colors.white,
+                                );
+                              }(),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: Lc.s3),
-                  FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(update == null ? 'Save scene' : 'Update scene')),
-                ]),
+                    if (keptNames.isNotEmpty) ...[
+                      const SizedBox(height: Lc.s2),
+                      Text(
+                        'Not connected, kept as saved: ${keptNames.join(', ')}',
+                        style: LcText.small.copyWith(color: p.textSecondary),
+                      ),
+                    ],
+                    const SizedBox(height: Lc.s3),
+                    FilledButton(onPressed: () => Navigator.pop(c, name.text.trim()), child: Text(update == null ? 'Save scene' : 'Update scene')),
+                  ]),
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
-    if (ok != true || picked.isEmpty) return;
+    if (typed == null || (picked.isEmpty && kept.isEmpty)) return;
     final entries = [
+      ...kept,
       for (final l in online)
         if (picked.contains(l.mac))
           () {
@@ -129,7 +150,7 @@ class ScenesScreen extends StatelessWidget {
             return SceneEntry(mac: l.mac, on: s.on, r: s.r, g: s.g, b: s.b, bright: s.bright, channels: s.channels);
           }(),
     ];
-    final n = name.text.trim().isEmpty ? 'Scene ${scope.store.scenes.length + 1}' : name.text.trim();
+    final n = typed.isEmpty ? 'Scene ${scope.store.scenes.length + 1}' : typed;
     scope.store.saveScene(Scene(id: update?.id ?? newId(), name: n, entries: entries));
   }
 }

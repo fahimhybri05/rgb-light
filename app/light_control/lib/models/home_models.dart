@@ -1,6 +1,21 @@
 import 'dart:ui' show Color;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+
 import 'light_config.dart';
+
+final _macPattern = RegExp(r'^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$');
+
+/// True for a Bluetooth address written as six hex pairs, "a0:b1:c2:d3:e4:f5".
+bool isMac(String s) => _macPattern.hasMatch(s);
+
+/// The device id for a light known only by its MAC (an imported light).
+///
+/// On Android the device id is the MAC, and the system accepts it only in
+/// upper case (`BluetoothAdapter.getRemoteDevice`). On iOS the device id is a
+/// UUID the phone makes up, so a MAC can never reach the light there; the
+/// MAC stays as it is until the light is added again from a scan.
+String deviceIdForMac(String mac) => defaultTargetPlatform == TargetPlatform.android ? mac.toUpperCase() : mac;
 
 /// A light the user added. `id` is the platform BLE device ID (the MAC on
 /// Android, a UUID on iOS); `mac` comes from the device's `info` and is the

@@ -37,6 +37,10 @@ class _LightScreenState extends State<LightScreen> with SingleTickerProviderStat
   StreamSubscription<String>? _errSub;
   LightConnection? _conn;
   late int _tab = widget.initialTab.clamp(0, 4);
+  // Set once the tabs have been shown. From then on a short connection drop
+  // hides them instead of throwing them away, so unsaved edits (such as a
+  // schedule) are still there when the light comes back.
+  bool _tabsShown = false;
   late final AnimationController _tabAnim = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 180),
@@ -80,7 +84,18 @@ class _LightScreenState extends State<LightScreen> with SingleTickerProviderStat
       listenable: Listenable.merge([conn, scope.store]),
       builder: (context, _) {
         final light = scope.store.lightById(widget.lightId);
-        if (light == null) return const Scaffold();
+        // Just forgotten: the screen is closing. Keep a back button and a
+        // short note instead of a blank page during the animation.
+        if (light == null) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: const EmptyState(
+              icon: Icons.link_off_rounded,
+              title: 'Light removed',
+              body: 'This light is no longer in the app.',
+            ),
+          );
+        }
         final s = conn.state;
         final online = conn.isOnline;
         final on = online && (s?.on ?? false);
@@ -92,26 +107,41 @@ class _LightScreenState extends State<LightScreen> with SingleTickerProviderStat
         final compact = size.width < 360;
 
         Widget contentArea() {
-          if (!online) return _Offline(conn: conn);
-          if (conn.needsAppUpdate) {
+          if (online && conn.needsAppUpdate) {
             return const EmptyState(
               icon: Icons.system_update_rounded,
               title: 'Update Light Control',
               body: 'This light runs newer firmware than this app understands. Update the app to control it.',
             );
           }
-          return FadeTransition(
-            opacity: CurvedAnimation(parent: _tabAnim, curve: Curves.easeOut),
-            child: IndexedStack(
-              index: _tab,
-              children: [
-                ColorTab(conn: conn, accent: accent),
-                MixTab(conn: conn),
-                PresetsTab(conn: conn),
-                _RoutinesDeck(conn: conn, accent: accent),
-                DeviceTab(conn: conn, lightId: widget.lightId),
-              ],
-            ),
+          if (online) _tabsShown = true;
+          if (!_tabsShown) return _Offline(conn: conn);
+          // Once shown, the tabs stay in the tree. Offline, they are hidden
+          // under the offline card and keep their state.
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Offstage(
+                offstage: !online,
+                child: TickerMode(
+                  enabled: online,
+                  child: FadeTransition(
+                    opacity: CurvedAnimation(parent: _tabAnim, curve: Curves.easeOut),
+                    child: IndexedStack(
+                      index: _tab,
+                      children: [
+                        ColorTab(conn: conn, accent: accent),
+                        MixTab(conn: conn),
+                        PresetsTab(conn: conn),
+                        _RoutinesDeck(conn: conn, accent: accent),
+                        DeviceTab(conn: conn, lightId: widget.lightId),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (!online) _Offline(conn: conn),
+            ],
           );
         }
 
@@ -330,10 +360,17 @@ class _RoutinesDeckState extends State<_RoutinesDeck> {
             ),
           ),
         ),
+        // Both stay built, so unsaved schedule edits survive a switch to
+        // "Light wave" and back.
         Expanded(
-          child: _sub == 0
-              ? ScheduleTab(conn: widget.conn, accent: widget.accent)
-              : WaveTab(conn: widget.conn, accent: widget.accent),
+          child: IndexedStack(
+            index: _sub,
+            sizing: StackFit.expand,
+            children: [
+              ScheduleTab(conn: widget.conn, accent: widget.accent),
+              WaveTab(conn: widget.conn, accent: widget.accent),
+            ],
+          ),
         ),
       ],
     );

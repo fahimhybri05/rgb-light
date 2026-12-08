@@ -23,7 +23,10 @@ One primary service. All UUIDs share the tail `-f8b6-4b18-8302-fd5fe540b5b4`.
 
 - All payloads except `ota_data` and the wave characteristics are UTF-8 JSON without whitespace.
 - The app requests **MTU 517**. Every JSON payload is at most 512 bytes (the BLE attribute limit).
+- **Minimum MTU for `state` notifications: 202.** A notification carries at most MTU − 3 bytes, and the longest `state` is 199 bytes (`seq` and `wq` at 65535, `ws` at `-1`, `fd` at 3600, `wc` present, every preset at 100 %); a typical one is about 165 bytes. With a smaller MTU (23 when the exchange fails, 185 on some iPhones) a notification can arrive cut off and fail to parse. A read is not limited this way (a long read returns the whole value), so on a parse failure the app reads `state` again. Error objects and OTA notifications are under 64 bytes and fit any MTU.
 - **Security:** every characteristic needs an encrypted and authenticated (MITM) link. The first access triggers OS pairing with a 6-digit passkey. The default passkey is `123456`.
+  - After 3 failed passkey pairings in a row, pairing is locked: for 1 minute, doubling with each new lockout up to 1 hour, every pairing fails. This works for any PIN since 2.2.4 (before, only for `123456`). Bonded phones are not affected.
+  - Since 2.2.4 the device drops a connection that is not encrypted 60 s after it connected, so devices that never pair cannot hold the connection slots. A bonded phone encrypts within a second; a first pairing must be finished within that time.
 - The device allows up to **3 connections** at a time and keeps advertising while connected.
 
 ## Advertising
@@ -76,7 +79,7 @@ Read from `state`, and notified to **every** connected central after any change.
 
 The app tells the two apart by the `err` key.
 
-`err` values: `bad json`, `bad op`, `bad value`, `too long`, `busy` (command queue full; send again).
+`err` values: `bad json`, `bad op`, `bad value`, `too long`, `busy` (command queue full; send again), `no date` (`dim` with `pct` above 0 while the light has no date: send `time` with `utc` and `tz` first).
 
 ## Config
 
@@ -224,7 +227,7 @@ Firmware update over BLE. The image is the `.bin` file that `arduino-cli compile
    - If they match, it finalizes the update, notifies `{"ota":"ok"}` and restarts after 500 ms.
 4. To cancel, the app writes `{"op":"abort"}`.
 
-On any error the device notifies `{"ota":"error","msg":"…"}` and drops the partial image. The running firmware is not changed. `msg` values: `busy`, `too big`, `begin failed`, `bad offset`, `write failed`, `sha mismatch`, `end failed`, `aborted`, `disconnected`. `busy` answers a `begin` while another update runs, and leaves that update running (since 2.2.0; before, it ended it). When an update ends with an error caused by another phone, the phone sending it is told too.
+On any error the device notifies `{"ota":"error","msg":"…"}` and drops the partial image. The running firmware is not changed. `msg` values: `busy`, `too big`, `begin failed`, `bad offset`, `write failed`, `sha mismatch`, `end failed`, `aborted`, `disconnected`, `timeout`. `busy` answers a `begin` while another update runs, and leaves that update running (since 2.2.0; before, it ended it). Since 2.2.4 `busy` also answers a `begin` while a finished update waits for its restart, and while a new image is not yet confirmed (its first 15 s after an update): a new update would overwrite the image the light goes back to. Try again after the restart and the 15 s. `timeout` (2.2.4): no data packet arrived for 30 s, so the device dropped the update; the phone that sent it is told if it is still connected. When an update ends with an error caused by another phone, the phone sending it is told too.
 
 A new image starts "pending". The device confirms it once it has run for 15 s with BLE up. If it restarts before then (a crash, a boot loop, a power cut), the bootloader goes back to the previous firmware (since 2.2.0).
 
@@ -236,6 +239,7 @@ Only one OTA can run at a time. Normal commands keep working during an OTA.
 |---|---|---|
 | 1 | 2.0.0 | First BLE protocol |
 | 2 | 2.1.0 | Free-point wave on its own `wave` characteristic (48 points to the second, colors, 4 pulses of 0.5 s to 12 h); `preview` op; `wq` and `wc` in `state`; `wave` left out of `config` |
+| 4 | 2.2.4 | No format change. The pairing lockout works with any PIN; a connection not encrypted 60 s after connecting is dropped; OTA `begin` answers `busy` while a restart is pending or the new image is unconfirmed; OTA `timeout` error after 30 s without data; `dim` `days` clamped to 1–60 (0 switched it off); a BOOT factory reset also clears the clock |
 | 4 | 2.2.3 | No protocol change: watchdog restarts the light if its main loop hangs |
 | 4 | 2.2.2 | "Needs time" bit in the advertisement's byte 3 |
 | 4 | 2.2.1 | `feed` op and `fd` in `state`; `dim` op and `dim` in `config`; moon flag in the wave header and `moon` in `info` |

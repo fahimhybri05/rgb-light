@@ -45,7 +45,7 @@ Shown on first launch when no lights are stored and onboarding has not been dism
 | Mix | `mix_tab.dart` | Red, green, and blue channel sliders and switches. |
 | Presets | `presets_tab.dart` | 2×2 frosted cards with `LightOrb` swatches, an active glow border when matching the light's current look, and a scheduled-time badge when scheduled; tap to use, long-press or tap **Save** (shows `LcLoader` while saving in Schedule/Wave). |
 | Routines | `schedule_tab.dart`, `wave_tab.dart` | Sub-toggle between **Schedule** (daily on/off + 4 preset times) and **Light wave**: a summary (the day's curve with a "now" dot, what the wave does, hours of light a day, the brightness now, Resume when paused), **Open wave editor**, and (firmware 2.2.1) **Algae control**: all light 10–50 % lower for 3–21 days, then normal by itself, with the days left and **Stop**. |
-| Device | `device_tab.dart` | Rename, find this light (blink), copy settings to other lights, change PIN, update firmware, device diagnostics (pull to refresh), factory reset, forget light. |
+| Device | `device_tab.dart` | Rename, find this light (blink), copy settings to other lights, change PIN, update firmware (hidden in this build, `kOtaEnabled = false`), device diagnostics (pull to refresh), factory reset, forget light. |
 
 **Feeding light** (firmware 2.2.1): a **Feed** button under the light page's status pill opens a sheet (5–60 min, brightness; remembered) and starts it; while it runs the pill reads "Feeding light · N min left" and the button turns into **Stop feeding**. Groups have **Feed all**.
 
@@ -81,7 +81,7 @@ The page has three parts, top to bottom: a row of waves, the chart, and three ta
   - **Yours:** templates the user saved (**Save this wave as a template** at the end of the tab, or in the menu). Long-press a template to use, rename, copy or delete it; built-in ones can be used or copied. A template replaces the open wave's points and pulses, keeps its days, and opens the Points tab.
 - **Undo** and **Redo** (top bar): every change, up to 60 steps; a drag or slider move is one step.
 - **Preview on the light** (menu, on by default): selecting, dragging or editing a point shows it on the light for a moment with the `preview` op. **Play day** (chart header) runs the whole day on the chart, the simulated `LightOrb`/`AmbientBleed`, and the light in 12 seconds.
-- **Save to light** writes each changed wave to its characteristic. Leaving with unsaved changes asks first. A light on firmware 2.0 shows an **Update** banner instead (the editor needs protocol 2). A light on firmware 2.1 (protocol 2) gets one wave, every day, without the weekday, sun, style and shape controls, and a banner suggests the update.
+- **Save to light** writes each changed wave to its characteristic. Leaving with unsaved changes asks first. A light on firmware 2.0 shows a banner instead, saying its firmware is too old for the wave (the editor needs protocol 2). A light on firmware 2.1 (protocol 2) gets one wave, every day, without the weekday, sun, style and shape controls. With `kOtaEnabled = true` the first banner has an **Update** button and a second banner suggests the update on 2.1.
 
 ## Groups (`features/groups/`)
 
@@ -114,14 +114,26 @@ Cross-light overview showing every known light's daily schedule and light wave s
 
 ## Firmware update (`features/ota/ota_screen.dart`)
 
+**Hidden in this build (`kOtaEnabled = false` in `features/ota/ota_flag.dart`).** The screen and the bundled firmware stay in the app; set the flag to `true` to bring back the Device tab row and the wave editor's update banners and button.
+
 - Shows installed and target versions (bundled `assets/firmware/` or picked `.bin`, verified for `0xE9` magic byte).
 - Blocks updates below 30 % battery when not charging, keeps the screen awake, displays a determinate `LcLoader(progress:)` spectrum ring alongside `%` and progress bar, and allows **Cancel update**.
 
 ## Background clock sync (Android)
 
-Lights running firmware 2.2.2 ask for the time in their advertisement when they have no date (after a power cut) or were not set for 24 h. The app registers a background Bluetooth scan for that flag (`lib/ble/background_clock.dart`, started by `ConnectionManager.connectAll()`). Android keeps it running with the app closed and wakes `TimeSyncReceiver` (`android/.../TimeSync.kt`) when a light asks. It connects only to bonded lights, writes the `time` op (time, date and the phone's POSIX time zone rule, a port of `core/time_zone.dart`) and disconnects. No Flutter engine starts. A connection that drops before the write is confirmed is made again, up to 3 times: right after a power cut the phone can still hold the old, dead link, and the first write is lost on it. Android can deliver a GATT callback twice when another client shares the link, so each step runs once per attempt. After a success the same light is synced at most once a minute; after a failure it is tried again after 20 s. Tested with the app closed: the light got the time within 1 to 5 s of each restart. `TimeSyncBootReceiver` registers the scan again after a reboot, an app update or Bluetooth turned back on.
+Lights running firmware 2.2.2 ask for the time in their advertisement when they have no date (after a power cut) or were not set for 24 h. The app registers a background Bluetooth scan for that flag (`lib/ble/background_clock.dart`, started by `ConnectionManager.connectAll()`). Android keeps it running with the app closed and wakes `TimeSyncReceiver` (`android/.../TimeSync.kt`) when a light asks. It connects only to bonded lights, writes the `time` op (time, date and the phone's POSIX time zone rule, a port of `core/time_zone.dart`) and disconnects. No Flutter engine starts. All the Bluetooth work runs on the main thread (the GATT callbacks are moved there), so it needs no locks. A connection that drops before the write is confirmed is made again, up to 3 times: right after a power cut the phone can still hold the old, dead link, and the first write is lost on it. Android can deliver a GATT callback twice when another client shares the link, so each step runs once per attempt. When the larger MTU cannot be asked for, or its answer does not come within 2 s, services are discovered anyway. A Bluetooth error such as a revoked permission or Bluetooth turned off fails the attempt instead of crashing the app. After a success the same light is synced at most once a minute. After a failure it is tried again after 20 s, then 1 min, then 5 min for each further failure in a row (the count is kept per light in the `lc_timesync` preferences and cleared by a success). The receiver stops after 45 s, as Android allows a background receiver about a minute: the light being set at that moment is disconnected and counted as failed, and the lights after it wait for the next wake-up. Tested with the app closed: the light got the time within 1 to 5 s of each restart.
 
-Limits: a force stop from Android settings removes the scan until the app is opened again; some phones' battery savers can delay it; iOS has no such scan, so there the clock is set when the app connects.
+The scan is cancelled when Bluetooth is turned off, and it does not survive a reboot or an app update. It is registered again:
+- each time the app starts;
+- after a reboot or an app update (`TimeSyncBootReceiver`). If Bluetooth is not on yet at boot, it tries again 2 minutes later;
+- when Bluetooth is turned on while the app's process is still alive (a receiver registered at run time: Android 8 and newer do not deliver that broadcast to receivers declared in the manifest);
+- every 3 hours by a periodic WorkManager job (`TimeSyncWorker`). This covers Bluetooth turned back on while the process was not running: background sync can then be off for up to about 3 hours, or until the app is opened.
+
+On Android 10 and 11, Android gives scan results to an app in the background only when its location permission is set to **Allow all the time**. The app declares that permission (`ACCESS_BACKGROUND_LOCATION`, for those versions only) but does not ask for it: the user must set it in Android settings (App info, Permissions, Location). Without it, background sync stays off on those versions and the clock is set only when the app connects. Android 12 and newer use the Bluetooth permissions and need no location.
+
+The default scan callback (every match) is kept: `CALLBACK_TYPE_FIRST_MATCH` would report a light only once while it keeps asking, so a light whose write failed would not be tried again, and a report delay would slow every sync. A light that asks wakes the receiver every few seconds; the wake-ups that come too soon return at once.
+
+Limits: a force stop from Android settings removes the scan and the periodic job until the app is opened again; some phones' battery savers can delay it; iOS has no such scan, so there the clock is set when the app connects.
 
 ## Home-screen widgets (Android)
 

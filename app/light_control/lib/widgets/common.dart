@@ -118,28 +118,55 @@ Future<bool> confirm(BuildContext context, {required String title, required Stri
 
 /// Ask for a line of text (names). Returns null when cancelled.
 Future<String?> askText(BuildContext context, {required String title, required String label, String initial = '', required String action, int maxLength = 20}) {
-  final ctl = TextEditingController(text: initial);
   return showDialog<String>(
     context: context,
-    builder: (c) {
-      final p = Lc.of(c);
-      return AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          maxLength: maxLength,
-          style: LcText.body.copyWith(color: p.textPrimary),
-          decoration: InputDecoration(labelText: label),
-          onSubmitted: (v) => Navigator.pop(c, v.trim()),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: Text(action)),
-        ],
-      );
-    },
+    builder: (_) => WithTextController(
+      initial: initial,
+      builder: (c, ctl) {
+        final p = Lc.of(c);
+        return AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: ctl,
+            autofocus: true,
+            maxLength: maxLength,
+            style: LcText.body.copyWith(color: p.textPrimary),
+            decoration: InputDecoration(labelText: label),
+            onSubmitted: (v) => Navigator.pop(c, v.trim()),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: Text(action)),
+          ],
+        );
+      },
+    ),
   );
+}
+
+/// Gives [builder] a text controller that lives as long as this widget, so a
+/// dialog or sheet can use one and it is disposed when the route goes away
+/// (after its closing animation, not before).
+class WithTextController extends StatefulWidget {
+  final String initial;
+  final Widget Function(BuildContext context, TextEditingController controller) builder;
+  const WithTextController({super.key, this.initial = '', required this.builder});
+
+  @override
+  State<WithTextController> createState() => _WithTextControllerState();
+}
+
+class _WithTextControllerState extends State<WithTextController> {
+  late final TextEditingController _ctl = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _ctl);
 }
 
 /// Empty screens point to the next step with an atmospheric orb stage.

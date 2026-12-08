@@ -3,6 +3,7 @@
 #include "light.h"
 #include "clock_wave.h"
 #include "ble_service.h"
+#include <stdarg.h>
 
 // Number field, clamped to lo-hi; def when missing. Same as argOr() in esp_32.ino.
 static long num(JsonObjectConst o, const char* k, long def, long lo, long hi) {
@@ -186,7 +187,7 @@ const char* applyWaveBinary(uint8_t slot, const uint8_t* data, size_t len) {
 // Algae control: {"pct":1-90,"days":1-60} lowers all light until then; {"pct":0} ends it
 static const char* opDim(JsonObjectConst o) {
   long pct = num(o, "pct", 0, 0, DIM_MAX_PCT);
-  long days = num(o, "days", 7, 0, 60);
+  long days = num(o, "days", 7, 1, 60);
   if (pct && !dateKnown) return "no date";   // the end needs today's date
   setDim(pct, pct ? days : 0);
   applyLeds();
@@ -325,24 +326,40 @@ const char* runCommand(JsonObjectConst o, uint16_t conn) {
 }
 
 // ---------- JSON out ----------
+// Appends to buf at length n and returns the new length. Output that does not
+// fit is cut off, and the length never passes size - 1, so the next append
+// cannot run past the buffer (size - n would wrap around otherwise).
+static int put(char* buf, size_t size, int n, const char* fmt, ...) __attribute__((format(printf, 4, 5)));
+static int put(char* buf, size_t size, int n, const char* fmt, ...) {
+  if (size == 0) return 0;
+  if (n < 0) n = 0;
+  if ((size_t)n >= size) return size - 1;
+  va_list ap;
+  va_start(ap, fmt);
+  int r = vsnprintf(buf + n, size - n, fmt, ap);
+  va_end(ap);
+  if (r < 0) return n;
+  return (size_t)n + r >= size ? (int)size - 1 : n + r;
+}
+
 size_t buildState(char* buf, size_t size, uint16_t seq) {
-  int n = snprintf(buf, size, "{\"seq\":%u,\"r\":%u,\"g\":%u,\"b\":%u,\"br\":%u,\"on\":%u,\"ch\":%u,"
+  int n = put(buf, size, 0, "{\"seq\":%u,\"r\":%u,\"g\":%u,\"b\":%u,\"br\":%u,\"on\":%u,\"ch\":%u,"
                    "\"wa\":%u,\"wb\":%u,\"wh\":%u,\"wq\":%u,\"ws\":%d,\"id\":%u,\"fd\":%lu,",
                    seq, st.r, st.g, st.b, st.bright, st.on, st.chOn,
                    waveActive(), brightNowPct(), waveHold, waveRev, waveSlotToday(), identifyActive(),
                    (unsigned long)feedLeftS());
   uint8_t wr, wg, wb;
   if (waveColor(wr, wg, wb)) {         // the wave's color in force now
-    n += snprintf(buf + n, size - n, "\"wc\":\"%02x%02x%02x\",", wr, wg, wb);
+    n = put(buf, size, n, "\"wc\":\"%02x%02x%02x\",", wr, wg, wb);
   }
-  n += snprintf(buf + n, size - n, "\"p\":[");
+  n = put(buf, size, n, "\"p\":[");
   for (uint8_t i = 0; i < NUM_PRESETS; i++) {
     const Preset& p = st.preset[i];
     char h[7];
     effHex(h, p.r, p.g, p.b, p.chOn);
-    n += snprintf(buf + n, size - n, "%s[\"%s\",%u]", i ? "," : "", h, p.bright);
+    n = put(buf, size, n, "%s[\"%s\",%u]", i ? "," : "", h, p.bright);
   }
-  n += snprintf(buf + n, size - n, "]}");
+  n = put(buf, size, n, "]}");
   return n;
 }
 
@@ -374,24 +391,26 @@ size_t buildConfig(char* buf, size_t size) {
 
 size_t buildInfo(char* buf, size_t size) {
   uint32_t freeHeap = ESP.getFreeHeap();
-  int n = snprintf(buf, size,
+  int n = put(buf, size, 0,
                   "{\"proto\":%u,\"fw\":\"%s\",\"build\":\"%s %s\",\"uptime\":%lu,\"heap\":%u,"
                   "\"maxBlock\":%u,\"reset\":\"%s\",\"clockSet\":%u,\"clock\":%ld,\"mac\":\"%s\",\"conns\":%u}",
                   PROTO_VERSION, FW_VERSION, __DATE__, __TIME__, millis() / 1000,
                   (unsigned)freeHeap, (unsigned)ESP.getMaxAllocHeap(), resetReason(), clockSet,
                   clockSet ? (long)(clockNowMs() / 60000) : -1L, bleMac().c_str(), bleConnCount());
   // date, weekday, time zone, today's sun times (seconds after midnight) and location
-  buf[--n] = 0;                        // reopen the object
+  if (n > 0) buf[--n] = 0;             // reopen the object
   char date[12];
   if (clockDate(date, sizeof(date))) {
-    n += snprintf(buf + n, size - n, ",\"date\":\"%s\",\"wd\":%d", date, clockWeekday());
+    n = put(buf, size, n, ",\"date\":\"%s\",\"wd\":%d", date, clockWeekday());
   }
   uint32_t rise, set;
   sunTimes(rise, set);
-  n += snprintf(buf + n, size - n, ",\"tz\":\"%s\",\"sun\":[%lu,%lu]", clockTz(),
+  char tz[64];
+  clockTz(tz, sizeof(tz));
+  n = put(buf, size, n, ",\"tz\":\"%s\",\"sun\":[%lu,%lu]", tz,
                 (unsigned long)rise, (unsigned long)set);
-  if (locSet) n += snprintf(buf + n, size - n, ",\"loc\":[%.4f,%.4f]", locLat, locLon);
-  if (dateKnown) n += snprintf(buf + n, size - n, ",\"moon\":%d", (int)lroundf(moonLight() * 100));
-  n += snprintf(buf + n, size - n, "}");
+  if (locSet) n = put(buf, size, n, ",\"loc\":[%.4f,%.4f]", locLat, locLon);
+  if (dateKnown) n = put(buf, size, n, ",\"moon\":%d", (int)lroundf(moonLight() * 100));
+  n = put(buf, size, n, "}");
   return n;
 }

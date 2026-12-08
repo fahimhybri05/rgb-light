@@ -1,11 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
 import '../data/store.dart';
 import '../models/home_models.dart';
-import '../models/wave_program.dart';
+import '../models/light_config.dart';
 import 'background_clock.dart';
 import 'light_connection.dart';
 import 'link.dart';
@@ -83,7 +84,7 @@ class ConnectionManager extends ChangeNotifier {
       if (c.status == LinkStatus.online) {
         _attempts[id] = 0;
         final s = c.state;
-        store.noteDevice(id, name: c.config?.name, mac: c.info?.mac, config: c.config, rgb: s?.shownRgb);
+        store.noteDevice(id, name: c.config?.name, mac: c.info?.mac, config: _configToKeep(id, c), rgb: s?.shownRgb);
       }
       if (was == LinkStatus.online && c.status == LinkStatus.offline) _scheduleRetry(id);
       final changed = was != c.status;
@@ -92,6 +93,20 @@ class ConnectionManager extends ChangeNotifier {
       notifyListeners();
     });
     return c;
+  }
+
+  /// The config to store for a light. While its waves could not be read,
+  /// `config.waves` holds defaults: keep the waves stored before instead, or
+  /// store no config yet, so an export never carries made-up waves.
+  LightConfig? _configToKeep(String id, LightConnection c) {
+    final cfg = c.config;
+    if (cfg == null || !c.supportsWave || c.wavesKnown) return cfg;
+    final old = store.lightById(id)?.config;
+    if (old == null) return null;
+    final kept = cfg.copyWith(waves: old.waves);
+    // the same result as last time: hand over the stored object, so the
+    // store can tell nothing changed without encoding both
+    return jsonEncode(kept.toJson()) == jsonEncode(old.toJson()) ? old : kept;
   }
 
   /// Connect every known light (up to [maxLinks]), in parallel. Completes when
@@ -111,26 +126,39 @@ class ConnectionManager extends ChangeNotifier {
     await Future.wait([for (final l in store.lights) _tryConnect(l.id)]);
   }
 
-  static final _macId = RegExp(r'^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$');
-
   /// iOS names a light by a UUID it makes up when pairing. A light imported
   /// from an Android export has only its MAC there: it can't be reached until
   /// it is added from a scan, so it is neither tried nor scanned for.
-  bool _reachable(String id) => defaultTargetPlatform != TargetPlatform.iOS || !_macId.hasMatch(id);
+  bool _reachable(String id) => defaultTargetPlatform != TargetPlatform.iOS || !isMac(id);
 
-  Future<void> _tryConnect(String id) async {
-    if (!_reachable(id)) return;
+  /// Connect one light if a link is free, and retry later if it fails.
+  /// [byUser] (a tap on "Connect"): also connects while paused, joins an
+  /// attempt already under way, and throws when it fails, with the reason in
+  /// the connection's `problem`.
+  Future<void> _tryConnect(String id, {bool byUser = false}) async {
+    if (!_reachable(id)) {
+      if (!byUser) return;
+      of(id).problem = 'Add this light again from a scan to use it on this phone.';
+      throw StateError('not reachable on this phone');
+    }
     final c = of(id);
-    if (c.status != LinkStatus.offline || !_active) return;
+    if (c.status != LinkStatus.offline) {
+      if (byUser) await c.connect(); // waits for the attempt under way
+      return;
+    }
+    if (!_active && !byUser) return;
     if (_busyLinks >= maxLinks) {
       _scheduleRetry(id); // a slot may free up later
-      return;
+      if (!byUser) return;
+      c.problem = 'Too many lights are connected. Close one and try again.';
+      throw StateError('no free link');
     }
     _lastTry[id] = DateTime.now().millisecondsSinceEpoch;
     try {
       await c.connect();
     } catch (_) {
       _scheduleRetry(id);
+      if (byUser) rethrow;
     }
   }
 
@@ -232,10 +260,11 @@ class ConnectionManager extends ChangeNotifier {
   }
 
   /// Try now: the user pulled to refresh or tapped "Connect".
+  /// Throws when it fails; a retry is then scheduled as for any failed attempt.
   Future<void> retryNow(String id) async {
-    _retry[id]?.cancel();
+    _retry.remove(id)?.cancel();
     _attempts[id] = 0;
-    await of(id).connect();
+    await _tryConnect(id, byUser: true);
   }
 
   /// App went to the background: stop retrying (connections stay until the OS drops them).

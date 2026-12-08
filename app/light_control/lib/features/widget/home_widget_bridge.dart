@@ -70,12 +70,13 @@ class WidgetBridge {
     }
     final key = jsonEncode(data);
     if (key == _last) return;
-    _last = key;
     try {
       for (final e in data.entries) {
         await HomeWidget.saveWidgetData<String>(e.key, e.value);
       }
       await _redraw();
+      // only now: a push that failed is tried again on the next change
+      _last = key;
     } catch (_) {
       // no widget support on this platform (iOS: planned)
     }
@@ -99,7 +100,10 @@ Map<String, dynamic> widgetLight(LightState s, {bool reach = true}) => {
       't': DateTime.now().millisecondsSinceEpoch,
     };
 
-/// The lights of a widget's target: a light's MAC or a group's id.
+/// The lights of a widget's target: a light's MAC or a group's id. An id that
+/// is no longer known (the light or group was deleted) gives no lights, never
+/// the default target. No id at all gives the old shared target; the widget
+/// buttons do not rely on that, as they always send an id (see widgetCallback).
 List<String> targetMacs(AppStore store, [String? target]) {
   final t = (target == null || target.isEmpty) ? store.widgetTarget : target;
   if (t == null) return const [];
@@ -114,14 +118,23 @@ List<String> targetMacs(AppStore store, [String? target]) {
 /// of the target, reads its state, writes one command, reads the state back
 /// for the widget, and disconnects. The phone must already be paired with the
 /// lights (bonded), which the app did when they were added.
+///
+/// `t` is always the id of the widget's own light or group: Android resolves
+/// the old shared target itself (WidgetData.targetFor in LightWidgetProvider.kt),
+/// and a widget with no target, or whose target was deleted, has buttons that
+/// open the picker instead of calling this. So an empty `t` (only possible from
+/// a button drawn by an older version) does nothing, and an unknown `t` does
+/// nothing either: neither falls back to the default light.
 @pragma('vm:entry-point')
 Future<void> widgetCallback(Uri? uri) async {
   if (uri == null) return;
+  final t = uri.queryParameters['t'] ?? '';
+  if (t.isEmpty) return;
   DartPluginRegistrant.ensureInitialized();
   final store = AppStore(FileBackend());
   await store.load();
   final q = uri.queryParameters;
-  final macs = targetMacs(store, q['t']).where((m) => store.lightByMac(m) != null).toList();
+  final macs = targetMacs(store, t).where((m) => store.lightByMac(m) != null).toList();
   if (macs.isEmpty) return;
 
   Future<LightState?> readState(String id) async {

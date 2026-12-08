@@ -2,6 +2,7 @@ package com.lightcontrol.light_control
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
@@ -54,6 +55,12 @@ object WidgetData {
         }
     }
 
+    /**
+     * The light or group a widget controls: its own pick, or for a widget placed
+     * before each widget had its own, the old shared target. Null when there is
+     * none, or when it was deleted in the app: such a widget must not fall back
+     * to the shared target, its buttons open the picker instead (see [action]).
+     */
     fun targetFor(ctx: Context, widgetId: Int): Target? {
         val p = prefs(ctx)
         val id = p.getString("w_$widgetId", null) ?: p.getString("lc_default", null) ?: return null
@@ -98,7 +105,7 @@ object WidgetData {
     }
 
     fun look(ctx: Context, t: Target?): Look {
-        if (t == null) return Look("Choose a light", "Long-press to set up", UNKNOWN_COLOR, false, null)
+        if (t == null) return Look("Choose a light", "Tap to set up", UNKNOWN_COLOR, false, null)
         val states = t.macs.map { light(ctx, it) }
         val known = states.filterNotNull()
         val lit = known.filter { it.on }
@@ -124,11 +131,31 @@ object WidgetData {
         PowerWidgetProvider.draw(ctx, m, m.getAppWidgetIds(ComponentName(ctx, PowerWidgetProvider::class.java)))
     }
 
-    /** A button: runs widgetCallback() in Dart, in the background, for this target. */
-    fun action(ctx: Context, t: Target?, path: String) = HomeWidgetBackgroundIntent.getBroadcast(
-        ctx,
-        Uri.parse("lightcontrol://$path${if (path.contains('?')) "&" else "?"}t=${Uri.encode(t?.id ?: "")}"),
-    )
+    /**
+     * A button: runs widgetCallback() in Dart, in the background, for this target.
+     * The URI always carries the target's id (the old shared target is resolved
+     * here, not in Dart). With no target the button opens the picker instead, so
+     * a widget that shows "Choose a light" never switches some other light.
+     */
+    fun action(ctx: Context, widgetId: Int, t: Target?, path: String): PendingIntent {
+        if (t == null) return configure(ctx, widgetId)
+        return HomeWidgetBackgroundIntent.getBroadcast(
+            ctx,
+            Uri.parse("lightcontrol://$path${if (path.contains('?')) "&" else "?"}t=${Uri.encode(t.id)}"),
+        )
+    }
+
+    /** Opens the light or group picker for this widget, or the app when it has no lights yet. */
+    private fun configure(ctx: Context, widgetId: Int): PendingIntent {
+        if (targets(ctx).isEmpty()) return HomeWidgetLaunchIntent.getActivity(ctx, MainActivity::class.java)
+        val i = Intent(ctx, WidgetConfigActivity::class.java)
+            .setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+            // a different URI for each widget, so each gets its own PendingIntent
+            .setData(Uri.parse("lightcontrol-widget://configure/$widgetId"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return PendingIntent.getActivity(ctx, widgetId, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
 
     fun forget(ctx: Context, ids: IntArray) {
         val e = prefs(ctx).edit()
@@ -150,7 +177,7 @@ class LightWidgetProvider : AppWidgetProvider() {
                     setTextViewText(R.id.status, l.status)
                     setInt(R.id.window, "setColorFilter", l.color)
                     setOnClickPendingIntent(R.id.header, HomeWidgetLaunchIntent.getActivity(ctx, MainActivity::class.java))
-                    fun on(view: Int, path: String) = setOnClickPendingIntent(view, WidgetData.action(ctx, t, path))
+                    fun on(view: Int, path: String) = setOnClickPendingIntent(view, WidgetData.action(ctx, id, t, path))
                     on(R.id.btn_on, "power?on=1")
                     on(R.id.btn_off, "power?on=0")
                     on(R.id.btn_down, "bright?d=-10")
@@ -184,7 +211,7 @@ class PowerWidgetProvider : AppWidgetProvider() {
                     // a dark icon on a bright orb, a white one on the dim "off" orb
                     setInt(R.id.power_icon, "setColorFilter", if (l.on && luma(l.color) > 140) 0xFF141322.toInt() else 0xFFFFFFFF.toInt())
                     setContentDescription(R.id.power_icon, "${l.title}: ${l.status}. Tap to turn ${if (l.on) "off" else "on"}")
-                    setOnClickPendingIntent(R.id.power_root, WidgetData.action(ctx, l.target, "toggle"))
+                    setOnClickPendingIntent(R.id.power_root, WidgetData.action(ctx, id, l.target, "toggle"))
                 }
                 m.updateAppWidget(id, v)
             }

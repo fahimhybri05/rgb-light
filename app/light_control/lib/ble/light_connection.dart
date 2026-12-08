@@ -40,6 +40,11 @@ class LightConnection extends ChangeNotifier {
   int mtu = 23;
   bool _disposed = false;
 
+  /// Counts connect attempts. A drop, a disconnect or dispose moves it on, so
+  /// an attempt still waiting on the light sees that it is no longer current
+  /// and stops, instead of going online without its subscriptions.
+  int _attempt = 0;
+
   bool get isOnline => status == LinkStatus.online;
 
   /// The firmware speaks a newer protocol than this app.
@@ -62,6 +67,12 @@ class LightConnection extends ChangeNotifier {
   int _waveRev = -1;
   bool _waveReading = false;
 
+  /// True once every wave slot has been read from this light. Until then
+  /// `config.waves` holds the default waves, which the light may not have:
+  /// the wave editor and export must not treat them as the light's own.
+  bool get wavesKnown => _wavesKnown;
+  bool _wavesKnown = false;
+
   /// Own wave writes under way, and a change seen meanwhile: the waves are
   /// read again once the writes are done, never between them.
   int _ownWaveWrites = 0;
@@ -79,32 +90,45 @@ class LightConnection extends ChangeNotifier {
   }
 
   Future<void> _connect() async {
+    final attempt = ++_attempt;
+    // Call after every await: stops this attempt if the light was closed,
+    // dropped or disconnected while it waited.
+    void current() {
+      _alive();
+      if (attempt != _attempt || status == LinkStatus.offline) throw const _Aborted();
+    }
+
     _set(LinkStatus.connecting);
     problem = null;
     try {
       await link.connect();
-      _alive();
+      current();
       mtu = await link.requestMtu(517);
+      current();
       _set(LinkStatus.pairing);
       await link.pair();
-      _alive();
+      current();
       _connSub?.cancel();
       _connSub = link.connected.listen((up) {
         if (!up) _dropped();
       });
       final stream = await link.subscribe(LcUuids.state);
+      current();
       _stateSub?.cancel();
       _stateSub = stream.listen(_onState);
       await refresh();
+      current();
       await syncClock();
+      current();
       if (supportsWeek) await readInfo(); // the date is known now: today's sun times
-      _alive();
+      current();
       _clockTimer?.cancel();
       _clockTimer = Timer.periodic(const Duration(hours: 6), (_) => _resync());
       _armDayTimer();
       _set(LinkStatus.online);
     } catch (e) {
-      problem = _describe(e);
+      // A dropped attempt keeps the reason the drop gave ("Connection lost.")
+      problem = e is _Aborted ? (problem ?? 'Connection lost.') : _describe(e);
       await _teardown();
       try {
         await link.disconnect(); // don't leave the OS link up behind an "offline" light
@@ -154,6 +178,8 @@ class LightConnection extends ChangeNotifier {
   }
 
   /// Read the waves into [config]: 3 slots (protocol 3), or slot 0 (protocol 2).
+  /// Throws [FormatException] when a slot cannot be decoded; [config] then
+  /// keeps what it had, and [wavesKnown] does not change.
   Future<WaveWeek?> readWave() async {
     if (!supportsWave) return config?.waves;
     final rev = state?.waveRev ?? -1;
@@ -161,10 +187,11 @@ class LightConnection extends ChangeNotifier {
     var week = const WaveWeek([WaveProgram(), WaveProgram.unused, WaveProgram.unused]);
     for (var i = 0; i < n; i++) {
       final w = WaveProgram.decode(await link.read(LcUuids.waves[i]));
-      if (w == null) return null;
+      if (w == null) throw FormatException('The light sent a wave the app cannot read (slot $i).');
       week = week.withSlot(i, w);
     }
     _waveRev = rev;
+    _wavesKnown = true;
     config = (config ?? LightConfig(name: '')).copyWith(waves: week);
     _notify();
     return week;
@@ -294,12 +321,20 @@ class LightConnection extends ChangeNotifier {
   Future<void> send(Map<String, dynamic> op, {String? key}) =>
       _enqueue(key, LcUuids.command, Protocol.encode(op));
 
+  /// Moves on at every teardown. A write that started before it belongs to
+  /// the old link: when it ends, it must not touch [_busy] or start the next
+  /// write, or two writes could be in flight on the new link.
+  int _queueEpoch = 0;
+
   Future<void> _enqueue(String? key, String characteristic, Uint8List bytes) {
     if (key != null) {
       final i = _queue.indexWhere((q) => q.$1 == key);
       if (i >= 0) {
-        final old = _queue[i];
-        _queue[i] = (key, characteristic, bytes, old.$4);
+        // The new value goes to the back of the queue, so it is never sent
+        // before a command queued after the old value (a preset tapped after
+        // a slider moved). Waiting callers keep the same future.
+        final old = _queue.removeAt(i);
+        _queue.add((key, characteristic, bytes, old.$4));
         return old.$4.future;
       }
     }
@@ -312,13 +347,15 @@ class LightConnection extends ChangeNotifier {
   Future<void> _pump() async {
     if (_busy || _queue.isEmpty) return;
     _busy = true;
+    final epoch = _queueEpoch;
     final (_, characteristic, bytes, done) = _queue.removeAt(0);
     try {
       await link.write(characteristic, bytes);
-      done.complete();
+      if (!done.isCompleted) done.complete();
     } catch (e) {
-      done.completeError(e);
+      if (!done.isCompleted) done.completeError(e);
     }
+    if (epoch != _queueEpoch) return; // the link went down meanwhile: a newer pump owns the queue
     _busy = false;
     _pump();
   }
@@ -340,6 +377,7 @@ class LightConnection extends ChangeNotifier {
   // ---------- Disconnect ----------
   void _dropped() {
     if (status == LinkStatus.offline) return;
+    _attempt++; // a connect attempt still running stops at its next step
     _teardown();
     problem = 'Connection lost.';
     _set(LinkStatus.offline);
@@ -356,10 +394,15 @@ class LightConnection extends ChangeNotifier {
       if (!q.$4.isCompleted) q.$4.completeError(StateError('offline'));
     }
     _queue.clear();
+    _queueEpoch++;
     _busy = false;
+    // The next link must read the waves in full; an old revision would make
+    // a notify on the new link start a second read that races the first.
+    _waveRev = -1;
   }
 
   Future<void> disconnect() async {
+    _attempt++;
     await _teardown();
     try {
       await link.disconnect();
@@ -379,8 +422,23 @@ class LightConnection extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _attempt++;
+    final up = status != LinkStatus.offline;
     _teardown();
+    // Close the OS link too, or it stays up with nothing listening to it
+    if (up) {
+      try {
+        link.disconnect().catchError((Object _) {});
+      } catch (_) {}
+    }
     _errors.close();
     super.dispose();
   }
+}
+
+/// A connect attempt that was dropped or replaced while it waited.
+class _Aborted implements Exception {
+  const _Aborted();
+  @override
+  String toString() => 'Connection lost.';
 }

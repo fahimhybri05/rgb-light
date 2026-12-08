@@ -8,6 +8,7 @@ import '../../core/wave_curve.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
+import '../ota/ota_flag.dart';
 import '../ota/ota_screen.dart';
 
 /// Everything about the device: name, find it, PIN, firmware, copy settings,
@@ -187,13 +188,14 @@ class DeviceTab extends StatelessWidget {
                 title: const Text('Change PIN'),
                 onTap: () => _pin(context),
               ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.system_update_alt),
-                title: const Text('Update firmware'),
-                subtitle: Text(i == null ? '' : 'Version ${i.fw}'),
-                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => OtaScreen(lightId: lightId))),
-              ),
+              if (kOtaEnabled)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.system_update_alt),
+                  title: const Text('Update firmware'),
+                  subtitle: Text(i == null ? '' : 'Version ${i.fw}'),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => OtaScreen(lightId: lightId))),
+                ),
             ]),
           ),
           const SizedBox(height: Lc.s4),

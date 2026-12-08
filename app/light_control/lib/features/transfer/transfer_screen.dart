@@ -23,28 +23,38 @@ class ExportScreen extends StatefulWidget {
 
 class _ExportScreenState extends State<ExportScreen> {
   Set<String>? _picked; // null = everything
+  bool _busy = false; // one export at a time (a double tap opened two share sheets)
 
   Future<void> _export() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     final scope = AppScope.of(context);
-    // Read fresh settings from the lights in reach, so the file is current
-    for (final l in scope.store.lights) {
-      final c = scope.lights.maybe(l.id);
-      if (c != null && c.isOnline) {
-        try {
-          final cfg = await c.reloadConfig();
-          scope.store.noteDevice(l.id, config: cfg);
-        } catch (_) {}
+    try {
+      // Read fresh settings from the lights in reach, so the file is current
+      for (final l in scope.store.lights) {
+        final c = scope.lights.maybe(l.id);
+        if (c != null && c.isOnline) {
+          try {
+            final cfg = await c.reloadConfig();
+            scope.store.noteDevice(l.id, config: cfg);
+          } catch (_) {}
+        }
       }
+      final file = ExportFile.fromStore(scope.store, onlyMacs: _picked);
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/${ExportFile.fileName}');
+      await f.writeAsString(file.encode());
+      await SharePlus.instance.share(ShareParams(files: [XFile(f.path, mimeType: 'application/json')], subject: 'Light Control settings'));
+    } catch (_) {
+      if (mounted) toast(context, 'Could not export the settings. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    final file = ExportFile.fromStore(scope.store, onlyMacs: _picked);
-    final dir = await getTemporaryDirectory();
-    final f = File('${dir.path}/${ExportFile.fileName}');
-    await f.writeAsString(file.encode());
-    await SharePlus.instance.share(ShareParams(files: [XFile(f.path, mimeType: 'application/json')], subject: 'Light Control settings'));
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final store = AppScope.of(context).store;
     final missing = store.lights.where((l) => l.config == null).map((l) => l.name).toList();
     return Scaffold(
@@ -69,8 +79,8 @@ class _ExportScreenState extends State<ExportScreen> {
                     onChanged: (v) => setState(() => v! ? _picked!.add(l.mac) : _picked!.remove(l.mac)),
                     title: Text(l.name, style: LcText.body),
                     contentPadding: const EdgeInsets.only(left: Lc.s5),
-                    activeColor: Lc.moon,
-                    checkColor: Lc.dusk,
+                    activeColor: p.brand,
+                    checkColor: Colors.white,
                   ),
             ]),
           ),
@@ -81,8 +91,8 @@ class _ExportScreenState extends State<ExportScreen> {
           ],
           const SizedBox(height: Lc.s5),
           FilledButton(
-            onPressed: _picked != null && _picked!.isEmpty ? null : _export,
-            child: const Text('Export and share'),
+            onPressed: _busy || (_picked != null && _picked!.isEmpty) ? null : _export,
+            child: _busy ? const LcLoader(size: 22) : const Text('Export and share'),
           ),
         ],
       ),
@@ -135,14 +145,17 @@ class _ImportScreenState extends State<ImportScreen> {
         final c = scope.lights.byMac(e.mac);
         if (e.config == null || c == null || !c.isOnline) continue;
         try {
-          await c.applyConfig(e.config!, withName: true);
+          // The entry's name is the one shown in the app; send that one.
+          await c.applyConfig(e.config!.copyWith(name: e.name), withName: true);
           sent++;
         } catch (_) {}
       }
     }
     await scope.lights.connectAll();
     if (!mounted) return;
-    toast(context, _apply ? 'Imported. Settings sent to $sent light${sent == 1 ? '' : 's'} in reach.' : 'Imported');
+    final done = _apply ? 'Imported. Settings sent to $sent light${sent == 1 ? '' : 's'} in reach.' : 'Imported.';
+    final skipped = widget.file.skippedNote;
+    toast(context, skipped == null ? done : '$done $skipped');
     Navigator.pop(context);
   }
 
@@ -164,6 +177,10 @@ class _ImportScreenState extends State<ImportScreen> {
               if (f.exported != null) Text('Exported ${f.exported!.toLocal().toString().substring(0, 16)}', style: LcText.small),
               const SizedBox(height: Lc.s3),
               for (final l in f.lights) Text(l.name, style: LcText.small),
+              if (f.skippedNote != null) ...[
+                const SizedBox(height: Lc.s3),
+                Text(f.skippedNote!, style: LcText.small.copyWith(color: Lc.of(context).danger)),
+              ],
             ]),
           ),
           const SizedBox(height: Lc.s4),

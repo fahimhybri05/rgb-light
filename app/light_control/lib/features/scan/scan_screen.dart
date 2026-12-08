@@ -173,14 +173,14 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
       }
       return;
     }
-    if (!mounted) return;
-
     final mac = conn.info?.mac ?? '';
     // An entry for the same light under another id (an imported one, or the
     // same light added before): this one takes its place. Groups and scenes
-    // go by MAC, so they carry over.
+    // go by MAC, so they carry over. Done even if the user left this screen
+    // during pairing, so the light is not listed twice.
     final twin = mac.isEmpty ? null : scope.store.lights.where((l) => l.mac == mac && l.id != id).firstOrNull;
     if (twin != null) scope.store.replaceLightId(twin.id);
+    if (!mounted) return;
 
     setState(() => _step = 3);
     final current = conn.config?.name ?? f.name;
@@ -188,9 +188,16 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     final picked = Protocol.fitName(result.name ?? '');
     final finalName = picked.isEmpty ? current : picked;
 
+    // Waves that could not be read are defaults, not the light's own: keep
+    // the waves stored before (this entry or its twin), or store no config.
+    final before = scope.store.lightById(id)?.config ?? twin?.config;
+    var config = conn.config?.copyWith(name: finalName);
+    if (config != null && conn.supportsWave && !conn.wavesKnown) {
+      config = before == null ? null : config.copyWith(waves: before.waves);
+    }
     scope.store.upsertLight((scope.store.lightById(id) ??
             KnownLight(id: id, mac: mac, name: finalName, addedAt: DateTime.now().millisecondsSinceEpoch))
-        .copyWith(mac: mac, name: finalName, config: conn.config?.copyWith(name: finalName)));
+        .copyWith(mac: mac, name: finalName, config: config));
 
     if (result.groupId != null && mac.isNotEmpty) {
       final grp = scope.store.groups.where((g) => g.id == result.groupId).firstOrNull;
@@ -219,74 +226,77 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     required dynamic conn,
   }) async {
     final scope = AppScope.of(context);
-    final ctl = TextEditingController(text: initialName);
     String? pickedGroup;
 
-    final saved = await showModalBottomSheet<bool>(
+    // The typed name, or null when the sheet was closed without saving.
+    final name = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       isDismissible: false,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) {
-          final p = Lc.of(c);
-          return Padding(
-            padding: EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, MediaQuery.of(c).viewInsets.bottom + Lc.s5),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('Name this light', style: LcText.title.copyWith(color: p.textPrimary)),
-                const SizedBox(height: Lc.s1),
-                Text('Step 3 of 3 · Almost done', style: LcText.small.copyWith(color: p.textSecondary)),
-                const SizedBox(height: Lc.s4),
-                TextField(
-                  controller: ctl,
-                  autofocus: true,
-                  maxLength: 20,
-                  style: LcText.body.copyWith(color: p.textPrimary),
-                  decoration: const InputDecoration(labelText: 'Name, like Desk lamp or Bedside'),
-                ),
-                if (scope.store.groups.isNotEmpty) ...[
-                  const SizedBox(height: Lc.s2),
-                  Text('Add to a room (optional)', style: LcText.small.copyWith(color: p.textSecondary)),
-                  const SizedBox(height: Lc.s2),
-                  Wrap(
-                    spacing: Lc.s2,
-                    runSpacing: Lc.s2,
+      builder: (_) => WithTextController(
+        initial: initialName,
+        builder: (_, ctl) => StatefulBuilder(
+          builder: (c, set) {
+            final p = Lc.of(c);
+            return Padding(
+              padding: EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, MediaQuery.of(c).viewInsets.bottom + Lc.s5),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Name this light', style: LcText.title.copyWith(color: p.textPrimary)),
+                  const SizedBox(height: Lc.s1),
+                  Text('Step 3 of 3 · Almost done', style: LcText.small.copyWith(color: p.textSecondary)),
+                  const SizedBox(height: Lc.s4),
+                  TextField(
+                    controller: ctl,
+                    autofocus: true,
+                    maxLength: 20,
+                    style: LcText.body.copyWith(color: p.textPrimary),
+                    decoration: const InputDecoration(labelText: 'Name, like Desk lamp or Bedside'),
+                  ),
+                  if (scope.store.groups.isNotEmpty) ...[
+                    const SizedBox(height: Lc.s2),
+                    Text('Add to a room (optional)', style: LcText.small.copyWith(color: p.textSecondary)),
+                    const SizedBox(height: Lc.s2),
+                    Wrap(
+                      spacing: Lc.s2,
+                      runSpacing: Lc.s2,
+                      children: [
+                        for (final g in scope.store.groups)
+                          ChoiceChip(
+                            label: Text(g.name),
+                            selected: pickedGroup == g.id,
+                            onSelected: (v) => set(() => pickedGroup = v ? g.id : null),
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: Lc.s4),
+                  Row(
                     children: [
-                      for (final g in scope.store.groups)
-                        ChoiceChip(
-                          label: Text(g.name),
-                          selected: pickedGroup == g.id,
-                          onSelected: (v) => set(() => pickedGroup = v ? g.id : null),
+                      OutlinedButton.icon(
+                        onPressed: () => conn.send(Protocol.identify()).catchError((_) {}),
+                        icon: const Icon(Icons.flare_rounded, size: 18),
+                        label: const Text('Blink'),
+                      ),
+                      const SizedBox(width: Lc.s3),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: () => Navigator.pop(c, ctl.text.trim()),
+                          child: const Text('Save light'),
                         ),
+                      ),
                     ],
                   ),
                 ],
-                const SizedBox(height: Lc.s4),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () => conn.send(Protocol.identify()).catchError((_) {}),
-                      icon: const Icon(Icons.flare_rounded, size: 18),
-                      label: const Text('Blink'),
-                    ),
-                    const SizedBox(width: Lc.s3),
-                    Expanded(
-                      child: FilledButton(
-                        onPressed: () => Navigator.pop(c, true),
-                        child: const Text('Save light'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
+              ),
+            );
+          },
+        ),
       ),
     );
-    return (name: saved == true ? ctl.text.trim() : null, groupId: pickedGroup);
+    return (name: name, groupId: pickedGroup);
   }
 
   @override

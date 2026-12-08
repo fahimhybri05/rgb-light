@@ -47,7 +47,8 @@ class _GroupPanelState extends State<GroupPanel> {
     final members = widget.group.members;
     final sources = [
       for (final m in members)
-        if (scope.lights.byMac(m) case final c? when c.isOnline && c.supportsWave && c.config != null) c,
+        // Only lights whose waves were read: the others hold default waves.
+        if (scope.lights.byMac(m) case final c? when c.isOnline && c.supportsWave && c.wavesKnown && c.config != null) c,
     ];
     final templates = [...templatesFor(scope.store.aquarium).$2, ...scope.store.waveTemplates];
     final pick = await showModalBottomSheet<(WaveWeek, (double, double)?, String)>(
@@ -195,7 +196,7 @@ class _GroupPanelState extends State<GroupPanel> {
           OutlinedButton.icon(
             onPressed: () async {
               final v = await pickFeed(context, title: 'Feeding light on all');
-              if (v != null) _all((_) => Protocol.feed(v.$1, v.$2));
+              if (v != null && mounted) _all((_) => Protocol.feed(v.$1, v.$2));
             },
             icon: const Icon(Icons.set_meal_rounded, size: 18),
             label: const Text('Feed all'),

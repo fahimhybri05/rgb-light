@@ -98,6 +98,10 @@ class AppStore extends ChangeNotifier {
         debugPrint('Store: skipped $skipped unreadable records');
         await backend.keepUnreadable(s);
       }
+      if (_migrated) {
+        _migrated = false;
+        _changed(); // save the fixed ids
+      }
     } catch (e) {
       // Keep the original: the next save would overwrite it
       debugPrint('Store: unreadable data, starting empty: $e');
@@ -142,7 +146,7 @@ class AppStore extends ChangeNotifier {
       return out;
     }
 
-    final lights = list('lights', KnownLight.fromJson);
+    final lights = _fixImportedIds(list('lights', KnownLight.fromJson));
     final groups = list('groups', LightGroup.fromJson);
     final scenes = list('scenes', Scene.fromJson);
     final templates = list('waveTemplates', WaveTemplate.fromJson);
@@ -165,10 +169,42 @@ class AppStore extends ChangeNotifier {
     return skipped;
   }
 
+  bool _migrated = false;
+
+  /// Earlier versions gave imported lights their MAC in lower case as the
+  /// device id, which Android cannot connect to. On Android, ids that are MACs
+  /// are put in upper case; ids that are not MACs (iOS UUIDs) are left alone.
+  /// If the same light is also stored under the upper-case id (it was added
+  /// from a scan), the lower-case copy is dropped.
+  List<KnownLight> _fixImportedIds(List<KnownLight> lights) {
+    if (defaultTargetPlatform != TargetPlatform.android) return lights;
+    final out = <KnownLight>[];
+    for (final l in lights) {
+      if (!isMac(l.id) || l.id == l.id.toUpperCase()) {
+        out.add(l);
+        continue;
+      }
+      _migrated = true;
+      final id = l.id.toUpperCase();
+      if (lights.any((x) => x.id == id)) continue;
+      out.add(l.copyWith(id: id));
+    }
+    return out;
+  }
+
   void _changed() {
     notifyListeners();
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 400), () {
+      flush().catchError((Object e) => debugPrint('Store save failed: $e'));
+    });
+  }
+
+  /// Save later without telling listeners: for data no screen shows live.
+  /// A save already waiting is not put off.
+  void _changedQuietly() {
+    if (_saveTimer?.isActive ?? false) return;
+    _saveTimer = Timer(const Duration(seconds: 5), () {
       flush().catchError((Object e) => debugPrint('Store save failed: $e'));
     });
   }
@@ -196,14 +232,25 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Remember what the device reported. Saves only when something changed,
-  /// because this runs on every state notify.
+  /// because this runs on every state notify (up to 20 times a second while
+  /// a colour is dragged).
   void noteDevice(String id, {String? name, String? mac, LightConfig? config, int? rgb}) {
     final l = lightById(id);
     if (l == null) return;
     final n = l.copyWith(name: name, mac: mac, config: config, lastRgb: rgb);
+    // The connection keeps the same config object until it reads a new one,
+    // so most calls end at the identical() check without encoding anything.
     final sameConfig = config == null ||
+        identical(l.config, config) ||
         (l.config != null && jsonEncode(l.config!.toJson()) == jsonEncode(config.toJson()));
-    if (n.name == l.name && n.mac == l.mac && n.lastRgb == l.lastRgb && sameConfig) return;
+    if (n.name == l.name && n.mac == l.mac && sameConfig) {
+      if (n.lastRgb == l.lastRgb) return;
+      // Only the last colour changed. It is shown only while the light is
+      // offline, so store it without waking every listener, and save later.
+      lights[lights.indexOf(l)] = n;
+      _changedQuietly();
+      return;
+    }
     lights[lights.indexOf(l)] = n;
     _changed();
   }

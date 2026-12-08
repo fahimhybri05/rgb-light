@@ -30,6 +30,12 @@ class _GroupEditorState extends State<_GroupEditor> {
   late final Set<String> _members = {...?widget.group?.members};
 
   @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = Lc.of(context);
     final store = AppScope.of(context).store;

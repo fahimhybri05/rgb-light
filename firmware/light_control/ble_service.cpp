@@ -76,17 +76,58 @@ const uint32_t PAIR_LOCK_MS     = 60000;
 const uint32_t PAIR_LOCK_MAX_MS = 3600000;
 static uint8_t  pairFails     = 0;
 static bool     pairLocked    = false;
-static uint32_t pairLockUntil = 0;
+static uint32_t pairLockStart = 0;     // millis() when the lockout began
+static uint32_t pairLockLen   = 0;     // how long that lockout lasts, ms
 static uint32_t pairLockMs    = PAIR_LOCK_MS;
+static uint8_t  pairShown     = 0;     // passkeys handed out whose pairing has not ended yet
+// pairLocked is also cleared from loop() when it runs out (see bleTick()), so
+// the lockout fields are shared with the loop task under this lock.
+static portMUX_TYPE pairMux = portMUX_INITIALIZER_UNLOCKED;
+
+// Links that are not encrypted yet, with the time they connected. loop() drops
+// a link that is still not encrypted after UNENC_DROP_MS, so devices that never
+// pair cannot hold every connection slot. 60 s leaves time for a first pairing,
+// where the user has to read the PIN and type it on the phone; a bonded phone
+// encrypts within a second of connecting.
+const uint32_t UNENC_DROP_MS = 60000;
+struct NewConn {
+  uint16_t h;                          // BLE_HS_CONN_HANDLE_NONE = free slot
+  uint32_t at;                         // millis() at connect
+};
+static NewConn newConns[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+static portMUX_TYPE connMux = portMUX_INITIALIZER_UNLOCKED;
+
+static void newConnForget(uint16_t h) {
+  portENTER_CRITICAL(&connMux);
+  for (auto& c : newConns) {
+    if (c.h == h) c.h = BLE_HS_CONN_HANDLE_NONE;
+  }
+  portEXIT_CRITICAL(&connMux);
+}
+
+static void newConnAdd(uint16_t h) {
+  newConnForget(h);                    // a handle can be reused after a disconnect
+  portENTER_CRITICAL(&connMux);
+  for (auto& c : newConns) {
+    if (c.h == BLE_HS_CONN_HANDLE_NONE) {
+      c.h = h;
+      c.at = millis();
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&connMux);
+}
 
 class ServerCB : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& ci) override {
     Serial.printf("[%lus] connected %s\n", millis() / 1000, ci.getAddress().toString().c_str());
+    newConnAdd(ci.getConnHandle());
     advertiseIfFree();
   }
   void onDisconnect(NimBLEServer* s, NimBLEConnInfo& ci, int reason) override {
     Serial.printf("[%lus] disconnected %s (reason %d)\n", millis() / 1000,
                   ci.getAddress().toString().c_str(), reason);
+    newConnForget(ci.getConnHandle());
     otaDisconnected(ci.getConnHandle());
     advertiseIfFree();
   }
@@ -95,29 +136,55 @@ class ServerCB : public NimBLEServerCallbacks {
   // passkey for a while (nothing can be learned, nothing succeeds); the lockout
   // doubles each time, up to an hour. Phones already paired reconnect with
   // their keys and are not affected.
+  //
+  // NimBLE-Arduino 2.x calls this only while its static passkey is 123456
+  // (NimBLEServer.cpp, BLE_SM_IOACT_DISP). So the static passkey always stays
+  // 123456 (see bleBegin()), and the real PIN is handed out here. Otherwise a
+  // changed PIN would skip this callback, and with it the lockout.
   uint32_t onPassKeyDisplay() override {
-    if (pairLocked && (int32_t)(millis() - pairLockUntil) < 0) {
+    bool locked;
+    portENTER_CRITICAL(&pairMux);
+    if (pairShown < 255) pairShown++;
+    // Time since the lockout began, not a deadline: safe across millis() wrap
+    if (pairLocked && millis() - pairLockStart >= pairLockLen) pairLocked = false;
+    locked = pairLocked;
+    portEXIT_CRITICAL(&pairMux);
+    if (locked) {
       Serial.println("Pairing locked after failed attempts: try again later");
       return esp_random() % 1000000;
     }
-    pairLocked = false;
     return passkey;
   }
   void onAuthenticationComplete(NimBLEConnInfo& ci) override {
     if (!ci.isEncrypted() || !ci.isAuthenticated()) {
       Serial.printf("Pairing failed with %s\n", ci.getAddress().toString().c_str());
-      if (++pairFails >= PAIR_MAX_FAILS) {
-        pairFails = 0;
-        pairLocked = true;
-        pairLockUntil = millis() + pairLockMs;
-        Serial.printf("Pairing locked for %lu s\n", (unsigned long)(pairLockMs / 1000));
-        pairLockMs = min(pairLockMs * 2, PAIR_LOCK_MAX_MS);
+      // Only a failure after a passkey was handed out counts. A phone whose
+      // bond was deleted here (PIN change, factory reset) fails to encrypt on
+      // each reconnect without any passkey; that must not lock out the owner.
+      uint32_t lockS = 0;
+      portENTER_CRITICAL(&pairMux);
+      if (pairShown) {
+        pairShown--;
+        if (++pairFails >= PAIR_MAX_FAILS) {
+          pairFails = 0;
+          pairLocked = true;
+          pairLockStart = millis();
+          pairLockLen = pairLockMs;
+          lockS = pairLockMs / 1000;
+          pairLockMs = min(pairLockMs * 2, PAIR_LOCK_MAX_MS);
+        }
       }
+      portEXIT_CRITICAL(&pairMux);
+      if (lockS) Serial.printf("Pairing locked for %lu s\n", (unsigned long)lockS);
       server->disconnect(ci.getConnHandle());
       return;
     }
+    portENTER_CRITICAL(&pairMux);
     pairFails = 0;
+    pairShown = 0;
     pairLockMs = PAIR_LOCK_MS;
+    portEXIT_CRITICAL(&pairMux);
+    newConnForget(ci.getConnHandle());   // encrypted: no longer at risk of the idle drop
     Serial.printf("Paired with %s\n", ci.getAddress().toString().c_str());
   }
 };
@@ -176,7 +243,10 @@ void bleBegin() {
   // Bonding, MITM protection (passkey) and Secure Connections
   NimBLEDevice::setSecurityAuth(true, true, true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
-  NimBLEDevice::setSecurityPasskey(passkey);
+  // Always 123456 here, whatever the PIN: only then does NimBLE ask
+  // onPassKeyDisplay(), which hands out the real PIN and applies the lockout.
+  NimBLEDevice::setSecurityPasskey(123456);
+  for (auto& c : newConns) c.h = BLE_HS_CONN_HANDLE_NONE;
 
   server = NimBLEDevice::createServer();
   server->setCallbacks(new ServerCB());
@@ -217,7 +287,8 @@ void bleBegin() {
 static ble_addr_t cmdWho;              // caller of the command being run
 
 void blePinChanged(uint16_t keepConn) {
-  NimBLEDevice::setSecurityPasskey(passkey);
+  // NimBLE's static passkey stays 123456: onPassKeyDisplay() reads the new
+  // `passkey` at the next pairing.
   // Taken when the command arrived: the caller may have left since, and its
   // bond must survive either way
   NimBLEAddress keepAddr(cmdWho);
@@ -269,8 +340,39 @@ static void runQueued() {
   }
 }
 
+// Once a second: end a pairing lockout that has run out (so it can never come
+// back when millis() wraps), and drop links that stay unencrypted too long.
+static void securityTick() {
+  static uint32_t last = 0;
+  uint32_t now = millis();
+  if (now - last < 1000) return;
+  last = now;
+
+  portENTER_CRITICAL(&pairMux);
+  if (pairLocked && now - pairLockStart >= pairLockLen) pairLocked = false;
+  portEXIT_CRITICAL(&pairMux);
+
+  NewConn copy[CONFIG_BT_NIMBLE_MAX_CONNECTIONS];
+  portENTER_CRITICAL(&connMux);
+  memcpy(copy, newConns, sizeof(copy));
+  portEXIT_CRITICAL(&connMux);
+  for (const auto& c : copy) {
+    if (c.h == BLE_HS_CONN_HANDLE_NONE) continue;
+    // Signed: the host task may have stored a time a moment after `now`
+    if ((int32_t)(millis() - c.at) < (int32_t)UNENC_DROP_MS) continue;
+    newConnForget(c.h);
+    ble_gap_conn_desc d;
+    if (ble_gap_conn_find(c.h, &d) != 0) continue;   // already gone
+    if (d.sec_state.encrypted) continue;             // encrypted: fine
+    Serial.printf("Dropping %s: not encrypted %lu s after connecting\n",
+                  NimBLEAddress(d.peer_id_addr).toString().c_str(), (unsigned long)(UNENC_DROP_MS / 1000));
+    server->disconnect(c.h);
+  }
+}
+
 void bleTick() {
   runQueued();
+  securityTick();
   uint32_t now = millis();
   // the "needs time" bit also changes with time alone (a day without a sync)
   static uint32_t lastClockCheck = 0;

@@ -17,14 +17,23 @@ import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
 import java.util.Calendar
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 /**
  * Sets a light's clock from the phone while the app is closed.
@@ -35,24 +44,44 @@ import java.util.UUID
  * [TimeSyncReceiver], which connects to the light (only bonded ones), writes
  * the time op and disconnects. No Flutter engine is started.
  *
- * The scan is registered again by the app on every start, after a reboot and
- * after an app update ([TimeSyncBootReceiver]).
+ * Turning Bluetooth off cancels the scan, and the scan does not survive a
+ * reboot or an app update. So it is registered again:
+ * - by the app on every start (lib/ble/background_clock.dart),
+ * - after a reboot and after an app update ([TimeSyncBootReceiver]),
+ * - when Bluetooth is turned on while the app's process is alive (a receiver
+ *   registered at run time: Android does not deliver that broadcast to
+ *   receivers declared in the manifest),
+ * - every 3 hours by a periodic WorkManager job ([TimeSyncWorker]), which
+ *   covers Bluetooth turned back on while the process was not running, and a
+ *   boot where Bluetooth came on after the boot broadcast.
  */
 object TimeSync {
     private const val TAG = "LcTimeSync"
     const val ACTION = "com.lightcontrol.light_control.TIME_SYNC"
     private const val COMPANY_ID = 0xFFFF
     private const val NEEDS_TIME = 0x02 // byte 3 of the advert, 1 of the payload after the company ID
+    private const val PERIODIC_WORK = "lc_timesync_periodic"
+    private const val SOON_WORK = "lc_timesync_soon"
+    private const val PERIOD_HOURS = 3L
     val SERVICE: UUID = UUID.fromString("4c430001-f8b6-4b18-8302-fd5fe540b5b4")
     val COMMAND: UUID = UUID.fromString("4c430003-f8b6-4b18-8302-fd5fe540b5b4")
     val STATE: UUID = UUID.fromString("4c430002-f8b6-4b18-8302-fd5fe540b5b4")
 
+    private val lock = Any()
+    private var watchingBluetooth = false
+
     fun allowed(ctx: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        fun has(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return has(Manifest.permission.ACCESS_FINE_LOCATION)
         }
-        return ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-            ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            // Android 10 and 11 deliver scan results to an app in the background
+            // only when location is allowed "all the time"
+            return has(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                has(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+        return has(Manifest.permission.BLUETOOTH_SCAN) && has(Manifest.permission.BLUETOOTH_CONNECT)
     }
 
     private fun pendingIntent(ctx: Context): PendingIntent {
@@ -63,10 +92,16 @@ object TimeSync {
         return PendingIntent.getBroadcast(ctx, 7, i, flags)
     }
 
-    /** Register the background scan; true when it is running. */
+    /**
+     * Register the background scan; true when it is running. Also makes sure
+     * the periodic job and the Bluetooth-on receiver are in place, so the scan
+     * comes back after Bluetooth was off. Safe to call often, from any thread.
+     */
     @SuppressLint("MissingPermission")
     fun start(ctx: Context): Boolean {
         if (!allowed(ctx)) return false
+        schedule(ctx)
+        watchBluetooth(ctx)
         val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter ?: return false
         if (!adapter.isEnabled) return false
         val scanner = adapter.bluetoothLeScanner ?: return false
@@ -76,6 +111,14 @@ object TimeSync {
             val filter = ScanFilter.Builder()
                 .setManufacturerData(COMPANY_ID, byteArrayOf(0, NEEDS_TIME.toByte()), byteArrayOf(0, NEEDS_TIME.toByte()))
                 .build()
+            // The default callback type (every match) is kept on purpose.
+            // CALLBACK_TYPE_FIRST_MATCH would wake the receiver less often, but it
+            // reports a light only once until the light stops asking: a light whose
+            // write failed would then not be tried again while it keeps asking.
+            // A report delay would batch the wake-ups but adds its delay to every
+            // sync, and some phones only deliver batches when the buffer is full.
+            // The wake-ups that come too soon cost little: the receiver returns at
+            // once (see the retry limits in TimeSyncReceiver).
             val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build()
             val err = scanner.startScan(listOf(filter), settings, pi)
             Log.i(TAG, "background scan ${if (err == 0) "on" else "failed: $err"}")
@@ -83,6 +126,66 @@ object TimeSync {
         } catch (e: Exception) {
             Log.w(TAG, "background scan failed: $e")
             false
+        }
+    }
+
+    /** The periodic job that registers the scan again every few hours. Kept if already queued. */
+    private fun schedule(ctx: Context) {
+        try {
+            val req = PeriodicWorkRequestBuilder<TimeSyncWorker>(PERIOD_HOURS, TimeUnit.HOURS)
+                .setInitialDelay(PERIOD_HOURS, TimeUnit.HOURS)
+                .build()
+            WorkManager.getInstance(ctx.applicationContext)
+                .enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.KEEP, req)
+        } catch (e: Exception) {
+            Log.w(TAG, "periodic job not scheduled: $e")
+        }
+    }
+
+    /** Try to register the scan again in a few minutes (after a boot where Bluetooth was not on yet). */
+    fun startSoon(ctx: Context) {
+        try {
+            val req = OneTimeWorkRequestBuilder<TimeSyncWorker>()
+                .setInitialDelay(2, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(ctx.applicationContext)
+                .enqueueUniqueWork(SOON_WORK, ExistingWorkPolicy.REPLACE, req)
+        } catch (e: Exception) {
+            Log.w(TAG, "retry job not scheduled: $e")
+        }
+    }
+
+    /**
+     * While this process is alive, register the scan again as soon as Bluetooth
+     * is turned on. Registered once per process, on the application context.
+     */
+    private fun watchBluetooth(ctx: Context) {
+        synchronized(lock) {
+            if (watchingBluetooth) return
+            watchingBluetooth = true
+        }
+        val app = ctx.applicationContext
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                if (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_ON) {
+                    Log.i(TAG, "Bluetooth on: registering the background scan again")
+                    start(c.applicationContext)
+                }
+            }
+        }
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // Only the system can send this broadcast, so exporting the
+                // receiver opens nothing. It is sent by the Bluetooth stack,
+                // which a not-exported receiver might not hear from.
+                app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                app.registerReceiver(receiver, filter)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Bluetooth state receiver not registered: $e")
+            synchronized(lock) { watchingBluetooth = false }
         }
     }
 
@@ -171,7 +274,10 @@ class TimeSyncReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "LcTimeSync"
         private const val RETRY_MS = 60_000L // after a success: the same light at most once a minute
-        private const val FAIL_RETRY_MS = 20_000L // after a failure: try again after 20 s
+        // After a failure, the wait before the next try grows: 20 s, then 1 min,
+        // then 5 min. A light in reach that never accepts the write (for example
+        // not bonded on its side) is then not retried every 20 s forever.
+        private val FAIL_RETRY_MS = longArrayOf(20_000L, 60_000L, 300_000L)
         private const val GIVE_UP_MS = 45_000L // under the 60 s a background receiver may run
     }
 
@@ -192,7 +298,13 @@ class TimeSyncReceiver : BroadcastReceiver() {
             }
             ) ?: return
         val adapter = (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter ?: return
-        val bonded = adapter.bondedDevices.map { it.address }.toSet()
+        // throws when the permission was just revoked or Bluetooth is going off
+        val bonded = try {
+            adapter.bondedDevices?.map { it.address }?.toSet() ?: emptySet()
+        } catch (e: Exception) {
+            Log.w(TAG, "bonded devices not readable: $e")
+            return
+        }
         val prefs = ctx.getSharedPreferences("lc_timesync", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         val due = results
@@ -208,24 +320,41 @@ class TimeSyncReceiver : BroadcastReceiver() {
         val pending = goAsync()
         val main = Handler(Looper.getMainLooper())
         var finished = false
+        var current: TimeWriter? = null
         fun finish() {
             if (finished) return
             finished = true
+            // Stop the light still being set: once the broadcast is finished,
+            // Android may freeze the process in the middle of the connection.
+            current?.cancel()
+            current = null
             main.removeCallbacksAndMessages(null)
             pending.finish()
         }
         main.postDelayed({ finish() }, GIVE_UP_MS)
         // one light at a time
         fun next(i: Int) {
+            if (finished) return
             if (i >= due.size) return finish()
-            TimeWriter(ctx.applicationContext, due[i]) { ok ->
-                Log.i(TAG, "${due[i].address}: ${if (ok) "clock set" else "failed"}")
-                // a failure must not block the light for 5 minutes: allow a new try soon
-                if (!ok) {
-                    prefs.edit().putLong(due[i].address, System.currentTimeMillis() - RETRY_MS + FAIL_RETRY_MS).apply()
+            val mac = due[i].address
+            val writer = TimeWriter(ctx.applicationContext, due[i]) { ok ->
+                Log.i(TAG, "$mac: ${if (ok) "clock set" else "failed"}")
+                val e = prefs.edit()
+                if (ok) {
+                    e.remove("f_$mac")
+                } else {
+                    // a failure must not block the light for long: allow a new try
+                    // soon, a bit later after each failure in a row
+                    val fails = prefs.getInt("f_$mac", 0) + 1
+                    val wait = FAIL_RETRY_MS[minOf(fails, FAIL_RETRY_MS.size) - 1]
+                    e.putInt("f_$mac", fails)
+                    e.putLong(mac, System.currentTimeMillis() - RETRY_MS + wait)
                 }
+                e.apply()
                 main.post { next(i + 1) }
-            }.start()
+            }
+            current = writer
+            writer.start()
         }
         next(0)
     }
@@ -237,6 +366,12 @@ class TimeSyncReceiver : BroadcastReceiver() {
  * the first connect then "succeeds" at once and the write is lost when the link
  * times out. So a connection that drops before the write is confirmed is closed
  * and made again, up to [ATTEMPTS] times.
+ *
+ * Everything here runs on the main thread: start() and cancel() are called
+ * there, and the GATT callbacks are moved there (on Android 8 and newer by the
+ * Handler given to connectGatt, on older versions by posting them). So no
+ * field is touched by two threads, and a callback can never run before
+ * connectGatt has returned and [gatt] is set.
  */
 @SuppressLint("MissingPermission")
 private class TimeWriter(
@@ -245,115 +380,191 @@ private class TimeWriter(
     private val done: (Boolean) -> Unit,
 ) : BluetoothGattCallback() {
     private companion object {
+        const val TAG = "LcTimeSync"
         const val ATTEMPTS = 3
         const val ATTEMPT_MS = 12_000L // one connect + write
         const val PAUSE_MS = 1_500L // between attempts, so the stack drops the old link
+        const val MTU = 185
+        const val MTU_WAIT_MS = 2_000L // then discover services without waiting for the MTU any longer
     }
 
+    private val main = Handler(Looper.getMainLooper())
     private var gatt: BluetoothGatt? = null
     private var over = false
     private var ok = false // the time was written
     private var attempt = 0
+    // True from the moment an attempt is closed until the next one starts, so a
+    // second failure report for the same attempt does not start two new ones.
+    private var between = false
     // Steps done in this attempt. When another app (or this app's own UI) is on
     // the same link, Android delivers some callbacks twice: each step runs once.
-    private var mtuDone = false
+    private var linkUp = false
+    private var discovering = false
     private var writeSent = false
-    private val main = Handler(Looper.getMainLooper())
     private val attemptTimeout = Runnable { retry() }
+    private val mtuTimeout = Runnable {
+        val g = gatt
+        if (g != null) step(g) { discover(g) }
+    }
 
-    fun start() = connect()
+    fun start() = onMain { connect() }
+
+    /** Stop now (called on the main thread): close the connection and report a failure. */
+    fun cancel() {
+        if (over) return
+        Log.i(TAG, "${device.address}: stopped, out of time")
+        close(false)
+    }
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post { block() }
+    }
+
+    /**
+     * Run one callback's work on the main thread, only if it belongs to the
+     * current connection. An exception (permission revoked, Bluetooth turned
+     * off) fails the attempt instead of crashing the process.
+     */
+    private fun step(g: BluetoothGatt, block: () -> Unit) {
+        onMain {
+            if (!over && g === gatt) {
+                try {
+                    block()
+                } catch (e: Exception) {
+                    Log.w(TAG, "${device.address}: $e")
+                    retry()
+                }
+            }
+        }
+    }
 
     private fun connect() {
+        if (over) return
         attempt++
-        mtuDone = false
+        between = false
+        linkUp = false
+        discovering = false
         writeSent = false
         main.postDelayed(attemptTimeout, ATTEMPT_MS)
-        gatt = device.connectGatt(ctx, false, this, BluetoothDevice.TRANSPORT_LE)
+        gatt = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                device.connectGatt(ctx, false, this, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, main)
+            } else {
+                device.connectGatt(ctx, false, this, BluetoothDevice.TRANSPORT_LE)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "${device.address}: connect failed: $e")
+            null
+        }
         if (gatt == null) retry()
     }
 
     /** This attempt failed: close it and connect again, or give up. */
     private fun retry() {
         main.post {
-            if (over) return@post
+            if (over || between) return@post
             if (ok) return@post end(true)
+            between = true
             main.removeCallbacks(attemptTimeout)
-            gatt?.let {
-                try {
-                    it.disconnect()
-                    it.close()
-                } catch (_: Exception) {}
-            }
-            gatt = null
+            main.removeCallbacks(mtuTimeout)
+            closeGatt()
             if (attempt >= ATTEMPTS) return@post end(false)
-            main.postDelayed({ if (!over) connect() }, PAUSE_MS)
+            main.postDelayed({ connect() }, PAUSE_MS)
         }
     }
 
     private fun end(ok: Boolean) {
         main.post {
-            if (over) return@post
-            over = true
-            main.removeCallbacksAndMessages(null)
-            gatt?.let {
-                try {
-                    it.disconnect()
-                    it.close()
-                } catch (_: Exception) {}
-            }
-            done(ok)
+            if (!over) close(ok)
         }
     }
 
-    override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+    private fun close(ok: Boolean) {
+        over = true
+        main.removeCallbacksAndMessages(null)
+        closeGatt()
+        done(ok)
+    }
+
+    private fun closeGatt() {
+        gatt?.let {
+            try {
+                it.disconnect()
+                it.close()
+            } catch (_: Exception) {}
+        }
+        gatt = null
+    }
+
+    private fun discover(g: BluetoothGatt) {
+        if (discovering) return
+        discovering = true
+        main.removeCallbacks(mtuTimeout)
+        if (!g.discoverServices()) retry()
+    }
+
+    override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) = step(g) {
         if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-            if (g == gatt) g.requestMtu(185)
-        } else if (g == gatt) {
+            if (!linkUp) {
+                linkUp = true
+                // a larger MTU is nice to have, not needed: when it cannot be
+                // asked for, or its answer does not come, discover anyway
+                if (g.requestMtu(MTU)) main.postDelayed(mtuTimeout, MTU_WAIT_MS) else discover(g)
+            }
+        } else {
             if (ok) end(true) else retry()
         }
     }
 
-    override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-        if (g != gatt || mtuDone) return
-        mtuDone = true
-        if (!g.discoverServices()) retry()
+    override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) = step(g) {
+        discover(g)
     }
 
-    override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-        if (g != gatt || writeSent) return
-        val ch = g.getService(TimeSync.SERVICE)?.getCharacteristic(TimeSync.COMMAND)
-        if (status != BluetoothGatt.GATT_SUCCESS || ch == null) return retry()
-        writeSent = true
-        val bytes = TimeSync.timeOp().toByteArray()
-        val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            g.writeCharacteristic(ch, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            ch.value = bytes
-            ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            @Suppress("DEPRECATION")
-            g.writeCharacteristic(ch)
+    override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = step(g) {
+        if (!writeSent) {
+            val ch = g.getService(TimeSync.SERVICE)?.getCharacteristic(TimeSync.COMMAND)
+            if (status != BluetoothGatt.GATT_SUCCESS || ch == null) {
+                retry()
+            } else {
+                writeSent = true
+                val bytes = TimeSync.timeOp().toByteArray()
+                val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    g.writeCharacteristic(ch, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    ch.value = bytes
+                    ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    @Suppress("DEPRECATION")
+                    g.writeCharacteristic(ch)
+                }
+                if (!started) retry()
+            }
         }
-        if (!started) retry()
     }
 
-    override fun onCharacteristicWrite(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
-        if (g != gatt || ok) return
-        if (status != BluetoothGatt.GATT_SUCCESS) return retry()
-        ok = true
-        // while connected anyway, read the state for the home-screen widgets
-        val st = g.getService(TimeSync.SERVICE)?.getCharacteristic(TimeSync.STATE)
-        if (st == null || !g.readCharacteristic(st)) end(true)
+    override fun onCharacteristicWrite(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) = step(g) {
+        if (!ok) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                retry()
+            } else {
+                ok = true
+                // while connected anyway, read the state for the home-screen widgets
+                val st = g.getService(TimeSync.SERVICE)?.getCharacteristic(TimeSync.STATE)
+                if (st == null || !g.readCharacteristic(st)) end(true)
+            }
+        }
     }
 
     @Deprecated("Android 12 and older")
     override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
+        // copy the value now: the characteristic object can change before the main thread runs
         @Suppress("DEPRECATION")
-        gotState(ch.value, status)
+        val value = ch.value?.copyOf()
+        step(g) { gotState(value, status) }
     }
 
     override fun onCharacteristicRead(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) =
-        gotState(value, status)
+        step(g) { gotState(value, status) }
 
     private fun gotState(value: ByteArray?, status: Int) {
         if (status == BluetoothGatt.GATT_SUCCESS && value != null) {
@@ -364,12 +575,28 @@ private class TimeWriter(
     }
 }
 
-/** The background scan does not survive a reboot or an app update: register it again. */
+/**
+ * The background scan does not survive a reboot or an app update: register it
+ * again. Bluetooth being turned on is not handled here: since Android 8 that
+ * broadcast is not delivered to receivers declared in the manifest. TimeSync
+ * registers a receiver for it at run time and has a periodic job instead.
+ */
 class TimeSyncBootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
-            BluetoothAdapter.ACTION_STATE_CHANGED -> TimeSync.start(ctx)
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                // At boot Bluetooth may not be on yet: try again in a few minutes.
+                // The periodic job would also do it, but only hours later.
+                if (!TimeSync.start(ctx) && TimeSync.allowed(ctx)) TimeSync.startSoon(ctx)
+            }
         }
+    }
+}
+
+/** Registers the background scan again (see [TimeSync]); run by WorkManager. */
+class TimeSyncWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+    override fun doWork(): Result {
+        TimeSync.start(applicationContext)
+        return Result.success()
     }
 }

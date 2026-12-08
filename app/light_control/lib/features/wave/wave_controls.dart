@@ -216,68 +216,99 @@ class _RepeatButtonState extends State<_RepeatButton> {
 
 /// Wheel picker for a time to the second. Returns seconds after midnight.
 Future<int?> pickTime(BuildContext context, int seconds) {
-  var h = seconds ~/ 3600, m = seconds ~/ 60 % 60, s = seconds % 60;
-  final h24 = appUse24h;
-  var pm = h >= 12; // 12-hour clock: h holds 0-11 while picking
-  if (!h24) h %= 12;
-  return showDialog<int>(
-    context: context,
-    builder: (context) {
-      final p = Lc.of(context);
-      Widget wheel(int count, int initial, ValueChanged<int> on, String name, {String Function(int)? label, bool loop = true}) => Expanded(
-            child: Column(children: [
-              Text(name, style: LcText.small.copyWith(color: p.textSecondary)),
-              SizedBox(
-                height: 180,
-                child: ListWheelScrollView.useDelegate(
-                  controller: FixedExtentScrollController(initialItem: initial),
-                  itemExtent: 40,
-                  perspective: 0.004,
-                  diameterRatio: 1.4,
-                  physics: const FixedExtentScrollPhysics(),
-                  onSelectedItemChanged: (i) {
-                    HapticFeedback.selectionClick();
-                    on(i % count);
-                  },
-                  childDelegate: (loop ? ListWheelChildLoopingListDelegate.new : ListWheelChildListDelegate.new)(
-                    children: [
-                      for (var i = 0; i < count; i++)
-                        Center(
-                          child: Text(label?.call(i) ?? i.toString().padLeft(2, '0'),
-                              style: LcText.title.copyWith(color: p.textPrimary)),
-                        ),
-                    ],
-                  ),
+  return showDialog<int>(context: context, builder: (_) => _TimeWheelDialog(seconds: seconds));
+}
+
+class _TimeWheelDialog extends StatefulWidget {
+  final int seconds;
+  const _TimeWheelDialog({required this.seconds});
+
+  @override
+  State<_TimeWheelDialog> createState() => _TimeWheelDialogState();
+}
+
+class _TimeWheelDialogState extends State<_TimeWheelDialog> {
+  final bool h24 = appUse24h;
+  late int h = widget.seconds ~/ 3600, m = widget.seconds ~/ 60 % 60, s = widget.seconds % 60;
+  late bool pm = widget.seconds >= 12 * 3600;
+  // Made once (not on every rebuild) and disposed with the dialog.
+  late final FixedExtentScrollController _hCtl, _mCtl, _sCtl, _pmCtl;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!h24) h %= 12; // 12-hour clock: h holds 0-11 while picking
+    _hCtl = FixedExtentScrollController(initialItem: h);
+    _mCtl = FixedExtentScrollController(initialItem: m);
+    _sCtl = FixedExtentScrollController(initialItem: s);
+    _pmCtl = FixedExtentScrollController(initialItem: pm ? 1 : 0);
+  }
+
+  @override
+  void dispose() {
+    _hCtl.dispose();
+    _mCtl.dispose();
+    _sCtl.dispose();
+    _pmCtl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Lc.of(context);
+    Widget wheel(int count, FixedExtentScrollController controller, ValueChanged<int> on, String name, {String Function(int)? label, bool loop = true}) => Expanded(
+          child: Column(children: [
+            Text(name, style: LcText.small.copyWith(color: p.textSecondary)),
+            SizedBox(
+              height: 180,
+              child: ListWheelScrollView.useDelegate(
+                controller: controller,
+                itemExtent: 40,
+                perspective: 0.004,
+                diameterRatio: 1.4,
+                physics: const FixedExtentScrollPhysics(),
+                onSelectedItemChanged: (i) {
+                  HapticFeedback.selectionClick();
+                  on(i % count);
+                },
+                childDelegate: (loop ? ListWheelChildLoopingListDelegate.new : ListWheelChildListDelegate.new)(
+                  children: [
+                    for (var i = 0; i < count; i++)
+                      Center(
+                        child: Text(label?.call(i) ?? i.toString().padLeft(2, '0'),
+                            style: LcText.title.copyWith(color: p.textPrimary)),
+                      ),
+                  ],
                 ),
               ),
-            ]),
-          );
-      final maxDialogWidth = math.max(220.0, MediaQuery.sizeOf(context).width - 80);
-      return AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        title: const Text('Time'),
-        content: SizedBox(
-          width: math.min(maxDialogWidth, h24 ? 280.0 : 320.0),
-          child: Row(children: [
-            if (h24)
-              wheel(24, h, (v) => h = v, 'Hour')
-            else
-              wheel(12, h, (v) => h = v, 'Hour', label: (i) => '${hour12(i)}'),
-            wheel(60, m, (v) => m = v, 'Min'),
-            wheel(60, s, (v) => s = v, 'Sec'),
-            if (!h24) wheel(2, pm ? 1 : 0, (v) => pm = v == 1, '', label: (i) => i == 0 ? 'AM' : 'PM', loop: false),
+            ),
           ]),
+        );
+    final maxDialogWidth = math.max(220.0, MediaQuery.sizeOf(context).width - 80);
+    return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      title: const Text('Time'),
+      content: SizedBox(
+        width: math.min(maxDialogWidth, h24 ? 280.0 : 320.0),
+        child: Row(children: [
+          if (h24)
+            wheel(24, _hCtl, (v) => h = v, 'Hour')
+          else
+            wheel(12, _hCtl, (v) => h = v, 'Hour', label: (i) => '${hour12(i)}'),
+          wheel(60, _mCtl, (v) => m = v, 'Min'),
+          wheel(60, _sCtl, (v) => s = v, 'Sec'),
+          if (!h24) wheel(2, _pmCtl, (v) => pm = v == 1, '', label: (i) => i == 0 ? 'AM' : 'PM', loop: false),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, ((h24 ? h : h % 12 + (pm ? 12 : 0)) * 3600 + m * 60 + s)),
+          child: const Text('Set time'),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, ((h24 ? h : h % 12 + (pm ? 12 : 0)) * 3600 + m * 60 + s)),
-            child: const Text('Set time'),
-          ),
-        ],
-      );
-    },
-  );
+      ],
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------

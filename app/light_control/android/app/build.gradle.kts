@@ -48,3 +48,10 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // TimeSync.kt: a periodic job registers the background clock scan again after
+    // Bluetooth was off. home_widget already brings in WorkManager (this version),
+    // but only for itself, so the app names it too.
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
+}

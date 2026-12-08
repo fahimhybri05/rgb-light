@@ -15,7 +15,7 @@ Two Android widgets. Each one controls its own light or group, picked when it is
 | Layouts | `res/layout/light_widget.xml`, `res/layout/power_widget.xml`; styles in `res/values/widget_styles.xml` |
 | Widget info | `res/xml/light_widget_info.xml` (4×2, resizable), `res/xml/power_widget_info.xml` (1×1). Both name `WidgetConfigActivity` as `configure`, are `reconfigurable`, and use their layout as `previewLayout` |
 | Drawables | `widget_bg.xml`, `widget_button.xml`, `widget_window.xml` (the orb, tinted at runtime), `ic_widget_power.xml` |
-| Manifest | both providers, `WidgetConfigActivity` (`APPWIDGET_CONFIGURE`), `HomeWidgetBackgroundReceiver`, the launch intent filter |
+| Manifest | both providers, `WidgetConfigActivity` (`APPWIDGET_CONFIGURE`), `HomeWidgetBackgroundReceiver` (not exported: the buttons' PendingIntents name it and are sent as the app, so other apps cannot trigger it), the launch intent filter |
 | Dart side | `lib/features/widget/home_widget_bridge.dart`: `WidgetBridge`, `widgetCallback()` |
 
 ## Data
@@ -30,11 +30,13 @@ Everything the widgets show is in home_widget's SharedPreferences (`HomeWidgetPr
 | `lc_light_<mac>` | app, `widgetCallback`, `TimeSync` | last known state: `{"on","rgb","br","reach","t"}`; `rgb` is the shown color (wave color, switched-off channels dark), `br` the brightness in force |
 | `w_<appWidgetId>` | `WidgetConfigActivity` | the target id of that widget; removed in `onDeleted` |
 
-`WidgetData.look()` turns a target into what is shown. The status is "On · N %" / "Off" for a light, "N of M on" for a group, "Out of reach" when no member was reached last time, "Tap a button to connect" when nothing is known yet. The orb takes the first lit light's color, a dim grey when all are off.
+A widget's target is its `w_<appWidgetId>`, or `lc_default` for a widget placed before each widget had its own (`WidgetData.targetFor()`). When that id is no longer in `lc_targets` (the light or group was deleted), the widget has no target: it never falls back to `lc_default`.
 
-**App to widgets.** `WidgetBridge` listens to the store and the connections. Half a second after a change, it writes the keys above (only lights online in the app get a new `lc_light_*`) and redraws both providers.
+`WidgetData.look()` turns a target into what is shown. The status is "On · N %" / "Off" for a light, "N of M on" for a group, "Out of reach" when no member was reached last time, "Tap a button to connect" when nothing is known yet. A widget with no target shows "Choose a light" / "Tap to set up". The orb takes the first lit light's color, a dim grey when all are off.
 
-**Widgets to lights.** Each button is a `HomeWidgetBackgroundIntent` with a URI ending in `t=<target id>`:
+**App to widgets.** `WidgetBridge` listens to the store and the connections. Half a second after a change, it writes the keys above (only lights online in the app get a new `lc_light_*`) and redraws both providers. A push that fails is tried again on the next change.
+
+**Widgets to lights.** Each button is a `HomeWidgetBackgroundIntent` with a URI ending in `t=<target id>`. Android resolves the target (including the old `lc_default`) and always sends its id. A widget with no target gets no such buttons: every button (and the 1×1 tap) opens `WidgetConfigActivity` for that widget, or the app when it has no lights yet.
 
 | Button | URI |
 |---|---|
@@ -46,7 +48,7 @@ Everything the widgets show is in home_widget's SharedPreferences (`HomeWidgetPr
 | Feed | `lightcontrol://feed` (the app's last feed length and brightness) |
 
 `home_widget` runs `widgetCallback(uri)` in a background Dart isolate:
-1. Loads the store file and resolves the target to lights (an empty `t` uses `store.widgetTarget`).
+1. Loads the store file and resolves `t` to lights. An empty `t` (only from a button drawn by an older version) or an id that no longer exists does nothing; it never uses the default light.
 2. Connects to all of them in parallel (8 s timeout) and reads each `state`. A toggle needs all states first, to decide on or off for the whole group.
 3. Writes one command per light: `+` from the brightness in force (off counts as 0), `−` does nothing to a light that is off.
 4. Waits 250 ms, reads `state` again, saves `lc_light_<mac>`, disconnects. A light not reached gets `"reach":0`, keeping its last values.

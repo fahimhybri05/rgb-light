@@ -69,7 +69,7 @@ void setClock(uint32_t secOfDay);                // time of day only (protocol 1
 void setClockUtc(uint32_t utc, const char* tz);  // date and time zone (POSIX TZ rule)
 int  clockWeekday();                             // 0 = Sunday, -1 unknown
 bool clockDate(char* buf, size_t size);          // "YYYY-MM-DD"
-const char* clockTz();
+void clockTz(char* out, size_t size);             // copy of the POSIX TZ rule in use
 String hhmm(uint16_t minutes);
 
 void setLocation(float lat, float lon);

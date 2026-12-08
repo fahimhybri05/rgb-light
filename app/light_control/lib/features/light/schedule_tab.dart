@@ -39,11 +39,12 @@ class _ScheduleTabState extends State<ScheduleTab> {
     try {
       await widget.conn.send(Protocol.schedule(sched, presets));
       await widget.conn.reloadConfig();
+      if (!mounted) return;
       setState(() {
         _sched = null;
         _presets = null;
       });
-      if (mounted) toast(context, 'Schedule saved');
+      toast(context, 'Schedule saved');
     } catch (_) {
       if (mounted) toast(context, 'The light did not answer. Your changes are not saved yet.');
     }
@@ -54,7 +55,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
         style: OutlinedButton.styleFrom(minimumSize: const Size(96, Lc.touch)),
         onPressed: () async {
           final m = await _pick(minutes);
-          if (m != null) set(m);
+          if (m != null && mounted) set(m);
         },
         child: Text(hhmm(minutes), semanticsLabel: '$label ${hhmm(minutes)}', style: LcText.number),
       );

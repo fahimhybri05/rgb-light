@@ -7,6 +7,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Android 11 and older need location to scan for BLE devices -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
+    <!-- Android 10 and 11 give background scan results (the clock sync with the app
+         closed, TimeSync.kt) only when location is allowed "all the time" -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" android:maxSdkVersion="30" />
     <!-- Rough location, only when the user asks for sunrise and sunset from this phone's location -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Register the background clock scan again after a reboot -->
@@ -73,9 +76,11 @@
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
         </activity>
-        <!-- Widget buttons run Dart code in the background (home_widget) -->
+        <!-- Widget buttons run Dart code in the background (home_widget). Not exported:
+             the buttons' PendingIntents name this receiver and are sent as this app,
+             so other apps cannot make it switch the lights. -->
         <receiver android:name="es.antonborri.home_widget.HomeWidgetBackgroundReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="es.antonborri.home_widget.action.BACKGROUND" />
             </intent-filter>
@@ -83,11 +88,13 @@
         <!-- Sets a light's clock while the app is closed (TimeSync.kt): woken by a
              background scan for lights that ask for the time -->
         <receiver android:name=".TimeSyncReceiver" android:exported="false" />
+        <!-- Bluetooth turned on is not listed here: Android 8 and newer do not deliver
+             that broadcast to receivers in the manifest. TimeSync registers a receiver
+             for it at run time and runs a periodic job (TimeSyncWorker) instead. -->
         <receiver android:name=".TimeSyncBootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.bluetooth.adapter.action.STATE_CHANGED" />
             </intent-filter>
         </receiver>
         <!-- Don't delete the meta-data below.
