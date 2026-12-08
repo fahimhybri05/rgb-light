@@ -16,6 +16,7 @@ bool     dateKnown   = false;
 uint32_t clockMs     = 0;   // anchor mode: ms after midnight at clockAnchor
 uint32_t clockAnchor = 0;   // anchor mode: millis() when clockMs was taken
 static char tzRule[64] = "UTC0";
+static uint32_t lastSyncUtc = 0;   // when a phone last set the date (RAM only)
 
 bool  locSet = false;
 float locLat = 0, locLon = 0;
@@ -149,12 +150,20 @@ void setClockUtc(uint32_t utc, const char* tz) {
   struct timeval tv = {(time_t)utc, 0};
   settimeofday(&tv, nullptr);
   dateKnown = clockSet = true;
+  lastSyncUtc = utc;
   char d[12];
   clockDate(d, sizeof(d));
   uint32_t s = clockNowMs() / 1000;
   Serial.printf("Clock set to %s %02u:%02u:%02u (%s)\n", d, (unsigned)(s / 3600),
                 (unsigned)(s / 60 % 60), (unsigned)(s % 60), tzRule);
   waveResolve();
+}
+
+// The light asks for the time in its advertisement: when it has no date (power
+// cut, or only an older app's time of day), or no phone set it for a day (the
+// crystal drifts about 2 s a day). The app answers from the background.
+bool clockNeedsTime() {
+  return !dateKnown || utcNow() - lastSyncUtc > CLOCK_RESYNC_S;
 }
 
 int clockWeekday() {

@@ -3,7 +3,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION    "2.2.1"
+#define FW_VERSION    "2.2.2"
 #define PROTO_VERSION 4
 
 // ---------- LEDs ----------
@@ -38,6 +38,8 @@ const uint32_t FACTORY_HOLD_MS = 8000;   // hold BOOT this long while running to
 #define UUID_WAVE2    "4c43000a-f8b6-4b18-8302-fd5fe540b5b4"
 
 const uint16_t MFR_COMPANY_ID  = 0xFFFF;   // test/unassigned company ID
+// Ask phones for the time again (advertising flag) after this long without a sync
+const uint32_t CLOCK_RESYNC_S  = 86400;
 const uint32_t DEFAULT_PASSKEY = 123456;
 const uint8_t  LC_NAME_MAX        = 20;       // bytes, device name
 const uint32_t NOTIFY_MIN_MS   = 50;       // coalesce state notifications

@@ -119,10 +119,11 @@ class Protocol {
     return j == null ? null : DeviceInfo.fromJson(j);
   }
 
-  /// Manufacturer data payload (after the company ID): [proto, on, r, g, b, br].
+  /// Manufacturer data payload (after the company ID): [proto, flags, r, g, b, br].
+  /// Flags: bit 0 on, bit 1 the light asks for the time (firmware 2.2.2).
   static AdvertState? parseAdvert(List<int> payload) {
     if (payload.length < 6) return null;
-    return AdvertState(payload[0], payload[1] == 1, payload[2] << 16 | payload[3] << 8 | payload[4], payload[5]);
+    return AdvertState(payload[0], payload[1] & 1 == 1, payload[2] << 16 | payload[3] << 8 | payload[4], payload[5]);
   }
 
   // ---------- Command builders (op on `command`) ----------

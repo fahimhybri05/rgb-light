@@ -36,7 +36,7 @@ One primary service. All UUIDs share the tail `-f8b6-4b18-8302-fd5fe540b5b4`.
 |---|---|
 | 0–1 | Company ID `0xFFFF` (test/unassigned), little-endian |
 | 2 | Protocol version (`4`) |
-| 3 | `on` (0/1) |
+| 3 | Flags: bit 0 `on`; bit 1 the light asks for the time (2.2.2): it has no date (after a power cut) or no phone set it in the last 24 h. Older apps read the whole byte as `on`. |
 | 4–6 | Color as shown: `r`, `g`, `b`, with switched-off channels as 0 |
 | 7 | Brightness in force, % (wave included) |
 
@@ -236,5 +236,6 @@ Only one OTA can run at a time. Normal commands keep working during an OTA.
 |---|---|---|
 | 1 | 2.0.0 | First BLE protocol |
 | 2 | 2.1.0 | Free-point wave on its own `wave` characteristic (48 points to the second, colors, 4 pulses of 0.5 s to 12 h); `preview` op; `wq` and `wc` in `state`; `wave` left out of `config` |
+| 4 | 2.2.2 | "Needs time" bit in the advertisement's byte 3 |
 | 4 | 2.2.1 | `feed` op and `fd` in `state`; `dim` op and `dim` in `config`; moon flag in the wave header and `moon` in `info` |
 | 3 | 2.2.0 | Weekday waves: 3 slots (`wave1`, `wave2`), wave format 2 with days, sunrise/sunset points, point styles and pulse shapes; date and time zone in `time`; `loc` op and `loc` in `config`; `ws` in `state`; `date`, `wd`, `tz`, `sun`, `loc` in `info`; CIE lightness and 13-bit PWM |

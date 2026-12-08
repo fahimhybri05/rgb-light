@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../data/store.dart';
 import '../models/home_models.dart';
 import '../models/wave_program.dart';
+import 'background_clock.dart';
 import 'light_connection.dart';
 import 'link.dart';
 import 'presence.dart';
@@ -105,6 +106,8 @@ class ConnectionManager extends ChangeNotifier {
       } catch (_) {}
     }
     _updateScan();
+    // Android sets the clocks of lights that ask while the app is closed
+    if (store.lights.isNotEmpty && _adapterOn) BackgroundClock.start();
     await Future.wait([for (final l in store.lights) _tryConnect(l.id)]);
   }
 

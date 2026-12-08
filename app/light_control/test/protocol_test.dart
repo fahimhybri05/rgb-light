@@ -153,6 +153,11 @@ void main() {
       expect(a.bright, 75);
       expect(Protocol.parseAdvert([1, 2]), isNull);
     });
+
+    test('the "needs time" bit does not read as on', () {
+      expect(Protocol.parseAdvert([4, 2, 0, 0, 0, 0])!.on, isFalse);
+      expect(Protocol.parseAdvert([4, 3, 0, 0, 0, 0])!.on, isTrue);
+    });
   });
 
   group('OTA packet', () {

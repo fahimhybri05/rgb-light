@@ -47,8 +47,11 @@ static void updateAdvertising() {
   currentColor(r, g, b);               // the wave's color when it sets one
   effHex(h, r, g, b, st.chOn);
   uint32_t c = strtoul(h, nullptr, 16);
+  // byte 3: bit 0 on, bit 1 "needs time", so a phone can set the clock from
+  // the background (a scan filter on this bit wakes the app)
+  uint8_t flags = (st.on ? 1 : 0) | (clockNeedsTime() ? 2 : 0);
   uint8_t m[8] = {(uint8_t)(MFR_COMPANY_ID & 0xFF), (uint8_t)(MFR_COMPANY_ID >> 8), PROTO_VERSION,
-                  st.on, (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c, brightNowPct()};
+                  flags, (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c, brightNowPct()};
   NimBLEAdvertisementData ad;
   ad.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
   ad.addServiceUUID(NimBLEUUID(UUID_SERVICE));
@@ -269,6 +272,17 @@ static void runQueued() {
 void bleTick() {
   runQueued();
   uint32_t now = millis();
+  // the "needs time" bit also changes with time alone (a day without a sync)
+  static uint32_t lastClockCheck = 0;
+  static bool advNeedsTime = false;
+  if (now - lastClockCheck >= 10000) {
+    lastClockCheck = now;
+    bool n = clockNeedsTime();
+    if (n != advNeedsTime) {
+      advNeedsTime = n;
+      updateAdvertising();
+    }
+  }
   if (nameFlag) {
     nameFlag = false;
     NimBLEDevice::setDeviceName(deviceName);

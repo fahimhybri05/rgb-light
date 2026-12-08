@@ -57,6 +57,7 @@ extern bool waveHold;      // paused by a manual brightness change, until midnig
 extern uint16_t waveRev;   // bumps on every wave change, so phones know to read it again
 extern bool clockSet;      // time of day known
 extern bool dateKnown;     // date and time zone known too (time op with "utc")
+bool clockNeedsTime();     // no date, or not set by a phone for CLOCK_RESYNC_S
 extern bool locSet;
 extern float locLat, locLon;
 

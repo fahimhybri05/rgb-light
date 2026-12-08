@@ -116,3 +116,10 @@ Cross-light overview showing every known light's daily schedule and light wave s
 
 - Shows installed and target versions (bundled `assets/firmware/` or picked `.bin`, verified for `0xE9` magic byte).
 - Blocks updates below 30 % battery when not charging, keeps the screen awake, displays a determinate `LcLoader(progress:)` spectrum ring alongside `%` and progress bar, and allows **Cancel update**.
+
+## Background clock sync (Android)
+
+Lights running firmware 2.2.2 ask for the time in their advertisement when they have no date (after a power cut) or were not set for 24 h. The app registers a background Bluetooth scan for that flag (`lib/ble/background_clock.dart`, started by `ConnectionManager.connectAll()`). Android keeps it running with the app closed and wakes `TimeSyncReceiver` (`android/.../TimeSync.kt`) when a light asks. It connects only to bonded lights, writes the `time` op (time, date and the phone's POSIX time zone rule, a port of `core/time_zone.dart`) and disconnects, at most once per light every 5 minutes. No Flutter engine starts. `TimeSyncBootReceiver` registers the scan again after a reboot, an app update or Bluetooth turned back on.
+
+Limits: a force stop from Android settings removes the scan until the app is opened again; some phones' battery savers can delay it; iOS has no such scan, so there the clock is set when the app connects.
+

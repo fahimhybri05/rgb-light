@@ -1,6 +1,6 @@
 # Light Control firmware (ESP32-C3, BLE)
 
-Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.2.1, protocol 4.
+Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.2.2, protocol 4.
 
 The firmware drives one RGB LED and is controlled over **Bluetooth Low Energy** by the Light Control app. It replaces the Wi-Fi version ([firmware-wifi.md](firmware-wifi.md), `esp_32.ino`). The light features are the same and the code for them was moved over unchanged: color, brightness, power, per-channel mix, 4 presets, daily schedule, clock, and the light wave (daylight curve and breathing pulse).
 
@@ -177,6 +177,7 @@ New:
 Clock (rewritten in 2.2):
 - **Two modes.** With a date (`time` op with `utc` and `tz`), `setClockUtc()` sets the system clock to UTC and the POSIX time zone rule with `setenv("TZ")` and `tzset()`; local time, daylight saving included, then comes from `localtime_r()`. The rule is saved under `tz`. Without a date (older apps send only `s`), `setClock()` anchors a time of day to `millis()` as before. A light that knows the date ignores a time-of-day-only set.
 - **`clockBegin()`** loads the time zone and location. The ESP32 keeps its system clock across a software restart (OTA, crash), so when the clock still reads a date after 2023 the light carries on with it; after a power cut it waits for a phone.
+- **Asking for the time (2.2.2):** `clockNeedsTime()` is true when the light has no date, or when no phone has set it for `CLOCK_RESYNC_S` (24 h; the crystal drifts about 2 s a day). It sets bit 1 of the advertisement's flags byte; `bleTick()` checks every 10 s and refreshes the advertisement when it changes. On Android the app answers from the background, also when it is closed, so a light near the phone gets its clock back within about a minute of a power cut.
 - `clockNowMs()`, `clockWeekday()`, `clockDate()`.
 
 - `checkSchedule()` (from `esp_32.ino`, changed in 2.2):
@@ -346,7 +347,7 @@ Reset reasons: `Exception/panic` or a watchdog means a program fault. `Brownout`
 ## Limits
 
 - **Connections:** 3 phones at once (`CONFIG_BT_NIMBLE_MAX_CONNECTIONS`).
-- **Clock:** after a power cut it is unset until a phone connects. Schedule events are skipped if the clock is set to a time past them. The time zone rule is the phone's for the current year; a change of the rule itself (a country dropping daylight saving) reaches the light at the next connect.
+- **Clock:** after a power cut it is unset until a phone sets it: an Android phone with the app installed does this from the background, also with the app closed, when it is in range; otherwise at the next connect. Schedule events are skipped if the clock is set to a time past them. The time zone rule is the phone's for the current year; a change of the rule itself (a country dropping daylight saving) reaches the light at the next connect.
 - **Payload size:** payloads are limited to 512 bytes (the BLE attribute limit). The largest JSON, a full `config`, is about 250 bytes; the largest wave is 441 bytes.
 - **Wave:** 3 slots of 48 points and 4 pulses each. Times resolve to the second; sun offsets reach ±12 h; a pulse period is at least 0.5 s and at most 12 h. Sun times are within about a minute.
 - **Notifications:** while the wave runs, `state` notifies at most every 5 s, so the app's brightness can lag the LED by that much.
