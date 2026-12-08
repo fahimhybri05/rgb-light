@@ -6,8 +6,9 @@ import '../../data/store.dart';
 import '../../models/home_models.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
-import '../../widgets/arch_window.dart';
 import '../../widgets/common.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/light_orb.dart';
 
 /// Saved looks for several lights. A scene stores, for each light, power,
 /// color, channels and brightness, and applies them all at once.
@@ -16,22 +17,23 @@ class ScenesScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final scope = AppScope.of(context);
     return ListenableBuilder(
       listenable: scope.store,
       builder: (context, _) {
         final scenes = scope.store.scenes;
         return ListView(
-          padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s5, Lc.s4, Lc.s6),
+          padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s5, Lc.s4, 108),
           children: [
             Padding(
-              padding: const EdgeInsets.only(left: Lc.s2, bottom: Lc.s4),
+              padding: const EdgeInsets.only(left: Lc.s1, bottom: Lc.s4),
               child: Row(children: [
-                const Expanded(child: Text('Scenes', style: LcText.title)),
+                Expanded(child: Text('Scenes', style: LcText.title.copyWith(color: p.textPrimary))),
                 FilledButton.icon(
                   onPressed: scope.store.lights.isEmpty ? null : () => _capture(context),
-                  icon: const Icon(Icons.add, size: 20),
-                  label: const Text('Save current look'),
+                  icon: const Icon(Icons.add_rounded, size: 20),
+                  label: const Text('New scene'),
                 ),
               ]),
             ),
@@ -65,33 +67,36 @@ class ScenesScreen extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       builder: (c) => StatefulBuilder(
-        builder: (c, set) => Padding(
-          padding: EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, MediaQuery.of(c).viewInsets.bottom + Lc.s5),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(update == null ? 'Save current look' : 'Update "${update.name}"', style: LcText.title),
-            const SizedBox(height: Lc.s4),
-            TextField(
-              controller: name,
-              autofocus: update == null,
-              maxLength: 24,
-              style: LcText.body,
-              decoration: const InputDecoration(labelText: 'Scene name, like Evening'),
-            ),
-            Text('Lights in this scene', style: LcText.small),
-            for (final l in online)
-              CheckboxListTile(
-                value: picked.contains(l.mac),
-                onChanged: (v) => set(() => v! ? picked.add(l.mac) : picked.remove(l.mac)),
-                title: Text(l.name, style: LcText.body),
-                secondary: CircleAvatar(radius: 10, backgroundColor: scope.lights.of(l.id).state!.shownColor),
-                contentPadding: EdgeInsets.zero,
-                activeColor: Lc.moon,
-                checkColor: Lc.dusk,
+        builder: (c, set) {
+          final p = Lc.of(c);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, MediaQuery.of(c).viewInsets.bottom + Lc.s5),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(update == null ? 'Save current look' : 'Update "${update.name}"', style: LcText.title.copyWith(color: p.textPrimary)),
+              const SizedBox(height: Lc.s4),
+              TextField(
+                controller: name,
+                autofocus: update == null,
+                maxLength: 24,
+                style: LcText.body.copyWith(color: p.textPrimary),
+                decoration: const InputDecoration(labelText: 'Scene name, like Evening'),
               ),
-            const SizedBox(height: Lc.s3),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(update == null ? 'Save scene' : 'Update scene')),
-          ]),
-        ),
+              Text('Lights in this scene', style: LcText.small.copyWith(color: p.textSecondary)),
+              for (final l in online)
+                CheckboxListTile(
+                  value: picked.contains(l.mac),
+                  onChanged: (v) => set(() => v! ? picked.add(l.mac) : picked.remove(l.mac)),
+                  title: Text(l.name, style: LcText.body.copyWith(color: p.textPrimary)),
+                  secondary: CircleAvatar(radius: 10, backgroundColor: scope.lights.of(l.id).state!.shownColor),
+                  contentPadding: EdgeInsets.zero,
+                  activeColor: p.brand,
+                  checkColor: Colors.white,
+                ),
+              const SizedBox(height: Lc.s3),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(update == null ? 'Save scene' : 'Update scene')),
+            ]),
+          );
+        },
       ),
     );
     if (ok != true || picked.isEmpty) return;
@@ -108,63 +113,116 @@ class ScenesScreen extends StatelessWidget {
   }
 }
 
-class _SceneCard extends StatelessWidget {
+class _SceneCard extends StatefulWidget {
   final Scene scene;
   const _SceneCard({required this.scene});
 
+  @override
+  State<_SceneCard> createState() => _SceneCardState();
+}
+
+class _SceneCardState extends State<_SceneCard> {
+  bool _applying = false;
+
   Future<void> _apply(BuildContext context) async {
+    if (_applying) return;
+    setState(() => _applying = true);
     final scope = AppScope.of(context);
-    final byMac = {for (final e in scene.entries) e.mac: e};
+    final byMac = {for (final e in widget.scene.entries) e.mac: e};
     final reached = await scope.lights.sendTo(byMac.keys, (mac) {
       final e = byMac[mac]!;
       return Protocol.setLook(r: e.r, g: e.g, b: e.b, channels: e.channels, bright: e.bright, on: e.on);
     });
     if (!context.mounted) return;
-    final missed = scene.entries.length - reached.length;
-    toast(context, missed == 0 ? '${scene.name} applied' : '${scene.name} applied. $missed light${missed == 1 ? ' was' : 's were'} out of reach.');
+    setState(() => _applying = false);
+    final missed = widget.scene.entries.length - reached.length;
+    toast(
+      context,
+      missed == 0 ? '${widget.scene.name} applied' : '${widget.scene.name} applied · $missed light${missed == 1 ? ' was' : 's were'} out of reach',
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final store = AppScope.of(context).store;
-    return Material(
-      color: Lc.twilight,
-      borderRadius: BorderRadius.circular(Lc.rPanel),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(Lc.rPanel),
-        onTap: () => _apply(context),
-        child: Padding(
-          padding: const EdgeInsets.all(Lc.s4),
-          child: Row(children: [
+    final litColors = [
+      for (final e in widget.scene.entries)
+        if (e.on) e.shownColor,
+    ];
+    final meshColor = litColors.isNotEmpty ? litColors.first : p.brand;
+
+    return GlassCard(
+      padding: EdgeInsets.zero,
+      tint: meshColor.withValues(alpha: p.isDark ? 0.12 : 0.14),
+      border: Border.all(color: litColors.isNotEmpty ? meshColor.withValues(alpha: 0.28) : p.border),
+      onTap: () => _apply(context),
+      child: AnimatedContainer(
+        duration: Lc.settle,
+        padding: const EdgeInsets.all(Lc.s4),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(Lc.rPanel),
+          gradient: litColors.length >= 2
+              ? LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    litColors[0].withValues(alpha: p.isDark ? 0.18 : 0.14),
+                    litColors[1].withValues(alpha: p.isDark ? 0.14 : 0.10),
+                  ],
+                )
+              : null,
+        ),
+        child: Row(
+          children: [
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(scene.name, style: LcText.heading),
-                const SizedBox(height: Lc.s3),
-                SizedBox(
-                  height: 44,
-                  child: Row(children: [
-                    for (final e in scene.entries.take(7))
-                      Padding(
-                        padding: const EdgeInsets.only(right: Lc.s2),
-                        child: Tooltip(
-                          message: store.lightByMac(e.mac)?.name ?? 'Light',
-                          child: SizedBox(width: 28, child: ArchWindow(color: e.shownColor, on: e.on, brightness: e.bright, glow: 0.25)),
-                        ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(widget.scene.name, style: LcText.heading.copyWith(color: p.textPrimary)),
                       ),
-                    if (scene.entries.length > 7) Text('+${scene.entries.length - 7}', style: LcText.small),
-                  ]),
-                ),
-              ]),
+                      if (_applying)
+                        Text('Applying…', style: LcText.small.copyWith(color: p.brand)),
+                    ],
+                  ),
+                  const SizedBox(height: Lc.s1),
+                  Text(
+                    '${widget.scene.entries.length} light${widget.scene.entries.length == 1 ? '' : 's'}',
+                    style: LcText.small.copyWith(color: p.textSecondary),
+                  ),
+                  const SizedBox(height: Lc.s3),
+                  SizedBox(
+                    height: 36,
+                    child: Row(
+                      children: [
+                        for (final e in widget.scene.entries.take(7))
+                          Padding(
+                            padding: const EdgeInsets.only(right: Lc.s2),
+                            child: Tooltip(
+                              message: store.lightByMac(e.mac)?.name ?? 'Light',
+                              child: LightOrb(color: e.shownColor, on: e.on, brightness: e.bright, glow: 0.45, size: 30),
+                            ),
+                          ),
+                        if (widget.scene.entries.length > 7)
+                          Text('+${widget.scene.entries.length - 7}', style: LcText.small.copyWith(color: p.textSecondary)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
             PopupMenuButton<String>(
               tooltip: 'Scene options',
-              icon: const Icon(Icons.more_vert, color: Lc.ash),
-              color: Lc.haze,
+              icon: Icon(Icons.more_vert_rounded, color: p.textSecondary),
+              color: p.surfaceSolid,
               onSelected: (v) async {
-                if (v == 'update') ScenesScreen._capture(context, update: scene);
+                if (v == 'update') ScenesScreen._capture(context, update: widget.scene);
                 if (v == 'delete' &&
-                    await confirm(context, title: 'Delete "${scene.name}"?', body: 'The lights stay as they are.', action: 'Delete scene', destructive: true)) {
-                  store.removeScene(scene.id);
+                    await confirm(context, title: 'Delete "${widget.scene.name}"?', body: 'The lights stay as they are.', action: 'Delete scene', destructive: true)) {
+                  store.removeScene(widget.scene.id);
                 }
               },
               itemBuilder: (_) => const [
@@ -172,7 +230,7 @@ class _SceneCard extends StatelessWidget {
                 PopupMenuItem(value: 'delete', child: Text('Delete scene')),
               ],
             ),
-          ]),
+          ],
         ),
       ),
     );

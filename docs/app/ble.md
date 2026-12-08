@@ -79,10 +79,16 @@ All lights. A `ChangeNotifier` that:
 - **Creates connections:** `of(id)` makes a `LightConnection` for each light in the store, on first use. `byMac(mac)` finds one by MAC.
 - **Connects:** `connectAll()` connects every known light in parallel, at most `maxLinks` = 6. Android handles about 7, and one is left free for adding a light.
 - **Retries:** a light that drops or fails is retried after 2, 4, 8, 16, 32 and then 60 s. `retryNow(id)` retries at once, from a tile's button or a light's "Connect".
-- **Follows the app lifecycle:** `pause()` stops retries when the app goes to the background, and `resume()` reconnects.
+- **Auto-connects:** with a `scanner` (see `presence.dart`), the app scans while it is in front and any known light is offline. When a known light advertises (for example, it was just powered on or came back in range), it connects at once instead of waiting for its next retry. Each light is tried at most once per `seenRetryGap` (5 s), because a light advertises many times a second. The scan stops once every light is online, when `maxLinks` is reached, when the app goes to the background, and while the add-light screen holds it with `holdScan()`/`releaseScan()`.
+- **Follows Bluetooth:** when Bluetooth is turned back on, every light is tried at once, with its backoff reset.
+- **Follows the app lifecycle:** `pause()` stops retries and the scan when the app goes to the background, and `resume()` reconnects.
 - **Updates the store:** when a light comes online, it records the light's name, MAC, config and color, used for offline tiles and for export.
 - **Sends to groups:** `sendTo(macs, op)` sends one op to many lights in parallel. It returns the MACs it reached, and the group panel lists the rest as "Not reached".
-- **Forgets:** when a light is removed from the store, its connection is disconnected and disposed.
+- **Forgets:** when a light is removed from the store, its connection is disconnected and disposed. From then on, events from that connection are ignored.
+
+## `presence.dart` — `LightScanner`
+
+What the manager uses to find lights nearby. `seen` gives the device ID of each Light Control advertisement, filtered by the service UUID. `adapterOn` reports Bluetooth turning on and off, `isAdapterOn()` reads the current state, and `start()`/`stop()` run the scan. `UniversalBleScanner` is the real one. The tests use a fake scanner, and a manager without a scanner only reconnects on its backoff timer.
 
 ## `ota_service.dart` — `OtaService`
 

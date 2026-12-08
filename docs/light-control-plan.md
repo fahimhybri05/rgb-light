@@ -1,22 +1,25 @@
 # Light Control — BLE firmware + Flutter app plan
 
-## Status (2026-12-07)
+## Status (2026-12-08)
 
 | Phase | State |
 |---|---|
 | 1. Protocol spec | Done: [protocol.md](protocol.md) |
 | 2. Firmware port + BLE core | Done, compiles cleanly. Not yet run on hardware. [firmware.md](firmware.md) |
-| 3. App skeleton | Done: BLE layer, store, scan and pairing, tests |
-| 4. Design + single-light UI | Done: "Dusk window" design ([app/design.md](app/design.md)), all light tabs |
+| 3. App skeleton | Done: BLE layer, store, scan and pairing, auto-connect, tests |
+| 4. Design + single-light UI | Done: "Afterglow" design ([app/design.md](app/design.md)), all light tabs |
 | 5. Multi-light | Done: home grid, groups, scenes |
 | 6. Import/export | Done |
 | 7. OTA | Done (firmware and app). Not yet run on hardware. |
 | 8. Android widget | Done. iOS widget planned: [app/widget.md](app/widget.md) |
 | 9. Docs | Done: [README.md](README.md) |
 
+The Android debug APK builds (`compileSdk` 37), `flutter analyze` is clean and 37 tests pass. Nothing has run on hardware yet: see [testing.md](testing.md).
+
 Changes from this plan, with the reasons:
 - **BLE package:** `universal_ble` instead of `flutter_blue_plus`, which now needs a paid license for commercial use.
 - **Fewer packages:** no riverpod, go_router, drift or freezed. The app uses `ChangeNotifier`s and one JSON file.
+- **Auto-connect:** besides backoff retries, the app scans while it is open and a saved light is offline, and connects the light as soon as it advertises. See [app/ble.md](app/ble.md).
 - **Factory reset:** hold BOOT for 8 s *while running*, not at power-up. GPIO9 is a strapping pin, so holding it at power-up starts the ROM download mode.
 - **Time format:** times in the BLE protocol are minutes (integers), not `"HH:MM"`.
 - **Firmware modules:** the command handlers live in their own module, `commands.cpp`.

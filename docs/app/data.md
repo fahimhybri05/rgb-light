@@ -26,9 +26,9 @@ When a light is added on iOS and a light with the same MAC was imported before, 
 
 ## `store.dart` — `AppStore`
 
-A `ChangeNotifier` holding `lights`, `groups`, `scenes` and `widgetTarget` (a light MAC or a group ID).
+A `ChangeNotifier` holding `lights`, `groups`, `scenes`, `widgetTarget` (a light MAC or a group ID), `themeMode` (`'dark'`, `'light'`, or `'system'`), and `onboardingDone`.
 
-- **Persistence:** `light_control.json` in the app documents folder (`FileBackend`), saved 400 ms after the last change. It is written to a temp file first and then renamed, so a crash never leaves half a file. It is also saved when the app goes to the background. The tests use `MemoryBackend`.
+- **Persistence:** `light_control.json` in the app documents folder (`FileBackend`), saved 400 ms after the last change. Writes are serialized and written to a temp file first and then renamed, so concurrent saves never collide and a crash never leaves half a file. It is also saved when the app goes to the background. The tests use `MemoryBackend`.
 - **Lights:**
   - `upsertLight()` matches by ID or MAC.
   - `noteDevice()` records what a connected light reported.
@@ -43,7 +43,9 @@ The file format is the same as the export, plus the device IDs and `widgetTarget
  "lights":[{"id":"a0:b1:c2:d3:e4:f5","mac":"a0:b1:c2:d3:e4:f5","name":"Desk","config":{…},"lastRgb":16750140,"addedAt":1765123456789}],
  "groups":[{"id":"lx3k2","name":"Bedroom","members":["a0:b1:c2:d3:e4:f5"]}],
  "scenes":[{"id":"lx3k9","name":"Evening","entries":[{"mac":"a0:b1:…","on":1,"r":255,"g":120,"b":0,"br":40,"ch":7}]}],
- "widgetTarget":"lx3k2"}
+ "widgetTarget":"lx3k2",
+ "themeMode":"dark",
+ "onboardingDone":true}
 ```
 
 ## `transfer.dart` — export and import

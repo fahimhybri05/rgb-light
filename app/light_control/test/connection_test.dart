@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:light_control/ble/connection_manager.dart';
 import 'package:light_control/ble/light_connection.dart';
+import 'package:light_control/ble/presence.dart';
 import 'package:light_control/ble/protocol.dart';
 import 'package:light_control/data/store.dart';
 import 'package:light_control/models/home_models.dart';
@@ -95,4 +98,112 @@ void main() {
       expect(m.maybe('a'), isNull);
     });
   });
+
+  group('Auto-connect', () {
+    late AppStore store;
+    late Map<String, FakeLink> links;
+    late FakeScanner scanner;
+    late ConnectionManager m;
+
+    Future<void> settle() async {
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    setUp(() async {
+      store = AppStore(MemoryBackend());
+      for (final id in ['a', 'b']) {
+        store.upsertLight(KnownLight(id: id, mac: id, name: id.toUpperCase(), addedAt: 0));
+      }
+      links = {'a': FakeLink('a'), 'b': FakeLink('b', reachable: false)};
+      scanner = FakeScanner();
+      m = ConnectionManager(store, linkFactory: (id) => links[id]!, scanner: scanner, seenRetryGap: Duration.zero);
+      await settle();
+    });
+
+    tearDown(() => m.dispose());
+
+    test('scans while a light is offline and connects it when seen', () async {
+      await m.connectAll();
+      await settle();
+      expect(m.of('a').isOnline, isTrue);
+      expect(m.of('b').isOnline, isFalse);
+      expect(scanner.scanning, isTrue);
+
+      links['b']!.reachable = true; // the light is switched on
+      scanner.see('B'); // device IDs may differ in case
+      await settle();
+      expect(m.of('b').isOnline, isTrue);
+      expect(scanner.scanning, isFalse, reason: 'everything is online');
+    });
+
+    test('a dropped light starts the scan again', () async {
+      links['b']!.reachable = true;
+      await m.connectAll();
+      await settle();
+      expect(scanner.scanning, isFalse);
+      links['a']!.drop();
+      await settle();
+      expect(scanner.scanning, isTrue);
+    });
+
+    test('unknown devices are ignored', () async {
+      await m.connectAll();
+      await settle();
+      scanner.see('zz');
+      await settle();
+      expect(m.maybe('zz'), isNull);
+    });
+
+    test('adding a light holds the scan, and app pause stops it', () async {
+      await m.connectAll();
+      await settle();
+      await m.holdScan();
+      expect(scanner.scanning, isFalse);
+      m.releaseScan();
+      await settle();
+      expect(scanner.scanning, isTrue);
+      m.pause();
+      await settle();
+      expect(scanner.scanning, isFalse);
+    });
+
+    test('Bluetooth turning on retries every light at once', () async {
+      scanner.adapter(false);
+      await settle();
+      await m.connectAll();
+      await settle();
+      expect(scanner.scanning, isFalse);
+      links['b']!.reachable = true;
+      scanner.adapter(true);
+      await settle();
+      expect(m.of('b').isOnline, isTrue);
+    });
+  });
+}
+
+class FakeScanner implements LightScanner {
+  final _seen = StreamController<String>.broadcast();
+  final _adapter = StreamController<bool>.broadcast();
+  bool scanning = false;
+  bool on = true;
+
+  void see(String id) => _seen.add(id);
+  void adapter(bool on) {
+    this.on = on;
+    if (!on) scanning = false; // the OS ends scans when Bluetooth goes off
+    _adapter.add(on);
+  }
+
+  @override
+  Stream<String> get seen => _seen.stream;
+  @override
+  Stream<bool> get adapterOn => _adapter.stream;
+  @override
+  Future<bool> isAdapterOn() async => on;
+  @override
+  Future<void> start() async => scanning = true;
+  @override
+  Future<void> stop() async => scanning = false;
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:universal_ble/universal_ble.dart';
@@ -27,6 +28,7 @@ class WidgetBridge {
   String _last = '';
 
   void start() {
+    if (kIsWeb) return;
     store.addListener(_changed);
     lights.addListener(_changed);
     _changed();
@@ -94,13 +96,15 @@ Future<void> pickWidgetTarget(BuildContext context) async {
   final store = AppScope.of(context).store;
   final picked = await showModalBottomSheet<String>(
     context: context,
-    builder: (c) => ListView(
-      shrinkWrap: true,
-      padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s5),
-      children: [
-        const Text('Widget controls', style: LcText.title),
-        const SizedBox(height: Lc.s2),
-        Text('Add the Light Control widget from your home screen\'s widget list.', style: LcText.small),
+    builder: (c) {
+      final p = Lc.of(c);
+      return ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s5),
+        children: [
+          Text('Widget controls', style: LcText.title.copyWith(color: p.textPrimary)),
+          const SizedBox(height: Lc.s2),
+          Text('Add the Light Control widget from your home screen\'s widget list.', style: LcText.small.copyWith(color: p.textSecondary)),
         const SizedBox(height: Lc.s3),
         for (final g in store.groups)
           ListTile(
@@ -118,7 +122,8 @@ Future<void> pickWidgetTarget(BuildContext context) async {
             onTap: () => Navigator.pop(c, l.mac),
           ),
       ],
-    ),
+    );
+    },
   );
   if (picked != null) store.setWidgetTarget(picked);
 }
@@ -141,12 +146,14 @@ Future<void> widgetCallback(Uri? uri) async {
     default:
       return;
   }
-  final ids = targetMacs(store).map((m) => store.lightByMac(m)?.id).whereType<String>();
+  final ids = targetMacs(store).map((m) => store.lightByMac(m)?.id).whereType<String>().toList();
+  var succeeded = 0;
   await Future.wait(ids.map((id) async {
     try {
       await UniversalBle.connect(id, timeout: const Duration(seconds: 8));
       await UniversalBle.discoverServices(id);
       await UniversalBle.write(id, LcUuids.service, LcUuids.command, Protocol.encode(op));
+      succeeded++;
     } catch (_) {
       // out of reach: the widget shows the old state until the app runs again
     } finally {
@@ -155,6 +162,11 @@ Future<void> widgetCallback(Uri? uri) async {
       } catch (_) {}
     }
   }));
-  await HomeWidget.saveWidgetData<String>('lc_status', uri.host == 'power' ? (op['on'] == 1 ? 'Turned on' : 'Turned off') : 'Preset ${op['n']}');
+  final status = succeeded == 0
+      ? 'Light out of reach'
+      : uri.host == 'power'
+          ? (op['on'] == 1 ? 'Turned on' : 'Turned off')
+          : 'Preset ${op['n']}';
+  await HomeWidget.saveWidgetData<String>('lc_status', status);
   await HomeWidget.updateWidget(qualifiedAndroidName: _androidWidget);
 }

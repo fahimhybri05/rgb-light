@@ -23,7 +23,7 @@ Light Control is a system of RGB lights on ESP32-C3 SuperMini boards, controlled
 | [app/ble.md](app/ble.md) | App BLE layer: link, connection, manager, OTA |
 | [app/data.md](app/data.md) | App data: models, store, export/import file format |
 | [app/screens.md](app/screens.md) | App screens and features, one by one |
-| [app/design.md](app/design.md) | Design system "Dusk window": tokens, type, components |
+| [app/design.md](app/design.md) | Design system "Afterglow": dark/light tokens, type, orbs, glass components |
 | [app/widget.md](app/widget.md) | Home-screen widget |
 | [testing.md](testing.md) | Automated tests and the hardware test checklist |
 | [light-control-plan.md](light-control-plan.md) | The original plan, with the status of each part |

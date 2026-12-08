@@ -29,6 +29,7 @@ class _WaveChartState extends State<WaveChart> {
 
   @override
   Widget build(BuildContext context) {
+    final pal = Lc.of(context);
     final now = DateTime.now();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -37,7 +38,7 @@ class _WaveChartState extends State<WaveChart> {
           height: 22,
           child: Text(
             _touch == null ? 'Drag the curve to set each hour' : '${hhmm(_touch!.$1 * 60)} at ${_touch!.$2}%',
-            style: LcText.small.copyWith(color: _touch == null ? Lc.ash : Lc.moon),
+            style: LcText.small.copyWith(color: _touch == null ? pal.textSecondary : pal.textPrimary),
           ),
         ),
         LayoutBuilder(builder: (context, c) {
@@ -57,7 +58,7 @@ class _WaveChartState extends State<WaveChart> {
               },
               child: CustomPaint(
                 size: size,
-                painter: _WavePainter(widget.hours, widget.accent, (now.hour * 60 + now.minute) / 1440),
+                painter: _WavePainter(widget.hours, widget.accent, (now.hour * 60 + now.minute) / 1440, pal),
               ),
             ),
           );
@@ -65,7 +66,7 @@ class _WaveChartState extends State<WaveChart> {
         const SizedBox(height: Lc.s1),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [for (final h in ['00', '06', '12', '18', '24']) Text(h, style: LcText.small)],
+          children: [for (final h in ['00', '06', '12', '18', '24']) Text(h, style: LcText.small.copyWith(color: pal.textSecondary))],
         ),
       ],
     );
@@ -76,17 +77,18 @@ class _WavePainter extends CustomPainter {
   final List<int> hours;
   final Color accent;
   final double now; // 0..1 of the day
+  final LcPalette pal;
 
-  _WavePainter(this.hours, this.accent, this.now);
+  _WavePainter(this.hours, this.accent, this.now, this.pal);
 
   @override
   void paint(Canvas canvas, Size size) {
     final bg = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(Lc.rControl));
-    canvas.drawRRect(bg, Paint()..color = Lc.dusk);
+    canvas.drawRRect(bg, Paint()..color = pal.surface);
     canvas.save();
     canvas.clipRRect(bg);
     final grid = Paint()
-      ..color = Lc.haze
+      ..color = pal.border
       ..strokeWidth = 1;
     for (var i = 1; i < 4; i++) {
       final x = size.width * i / 4;

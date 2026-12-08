@@ -53,6 +53,7 @@ class _WaveTabState extends State<WaveTab> {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final s = widget.conn.state;
     return ListView(
       padding: const EdgeInsets.all(Lc.s4),
@@ -94,8 +95,8 @@ class _WaveTabState extends State<WaveTab> {
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 title: Text('Exact values per hour', style: LcText.body),
-                iconColor: Lc.ash,
-                collapsedIconColor: Lc.ash,
+                iconColor: p.textSecondary,
+                collapsedIconColor: p.textSecondary,
                 children: [
                   GridView.count(
                     crossAxisCount: 6,
@@ -143,13 +144,13 @@ class _WaveTabState extends State<WaveTab> {
             ),
             const SizedBox(height: Lc.s3),
             Row(children: [
-              Expanded(child: Text('From', style: LcText.body.copyWith(color: Lc.ash))),
+              Expanded(child: Text('From', style: LcText.body.copyWith(color: p.textSecondary))),
               OutlinedButton(
                 onPressed: () => _time(w.pulseFrom, (m) => _set(w.copyWith(pulseFrom: m))),
                 child: Text(hhmm(w.pulseFrom), style: LcText.number),
               ),
               const SizedBox(width: Lc.s3),
-              Text('to', style: LcText.body.copyWith(color: Lc.ash)),
+              Text('to', style: LcText.body.copyWith(color: p.textSecondary)),
               const SizedBox(width: Lc.s3),
               OutlinedButton(
                 onPressed: () => _time(w.pulseTo, (m) => _set(w.copyWith(pulseTo: m))),
@@ -159,20 +160,20 @@ class _WaveTabState extends State<WaveTab> {
             if (w.pulseFrom == w.pulseTo)
               Padding(
                 padding: const EdgeInsets.only(top: Lc.s2),
-                child: Text('Same start and end: the pulse runs all day.', style: LcText.small),
+                child: Text('Same start and end: the pulse runs all day.', style: LcText.small.copyWith(color: p.textSecondary)),
               ),
             const SizedBox(height: Lc.s4),
             LcSlider(
               label: 'Lowest',
               value: w.pulseLow.toDouble(),
-              colors: [Lc.haze, widget.accent],
+              colors: [p.surfaceHigh, widget.accent],
               onChanged: (v) => _set(w.copyWith(pulseLow: v.round())),
             ),
             const SizedBox(height: Lc.s3),
             LcSlider(
               label: 'Highest',
               value: w.pulseHigh.toDouble(),
-              colors: [Lc.haze, widget.accent],
+              colors: [p.surfaceHigh, widget.accent],
               onChanged: (v) => _set(w.copyWith(pulseHigh: v.round())),
             ),
             const SizedBox(height: Lc.s3),
@@ -182,13 +183,13 @@ class _WaveTabState extends State<WaveTab> {
               min: 0.5,
               max: 60,
               format: (v) => '${((v * 2).round() / 2).toStringAsFixed(v % 1 == 0 ? 0 : 1)} s',
-              colors: [Lc.haze, widget.accent],
+              colors: [p.surfaceHigh, widget.accent],
               onChanged: (v) => _set(w.copyWith(period: (v * 2).round() / 2)),
             ),
           ]),
         ),
         const SizedBox(height: Lc.s3),
-        Text('The wave needs the light\'s clock, which the app sets when it connects.', style: LcText.small),
+        Text('The wave needs the light\'s clock, which the app sets when it connects.', style: LcText.small.copyWith(color: p.textSecondary)),
         const SizedBox(height: Lc.s5),
         FilledButton(onPressed: _edit != null && !_saving ? _save : null, child: Text(_saving ? 'Saving' : 'Save wave')),
       ],

@@ -4,15 +4,17 @@
 
 ### App: `cd app/light_control && flutter test`
 
-32 tests, no radio needed. BLE is replaced by `test/fake_link.dart`.
+37 tests, no radio needed. BLE is replaced by `test/fake_link.dart`, and scanning by a `FakeScanner` in `test/connection_test.dart`.
 
 | File | Covers |
 |---|---|
 | `test/protocol_test.dart` | Parsing `state` (fixture from protocol.md), error notifies, `config` round-trip byte for byte, `info`, every command builder, the 512-byte size limit for the largest `config`, percent rounding, advertising data, OTA packet layout, the wave curve against reference values from the firmware's formula |
-| `test/connection_test.dart` | Connect flow (reads and clock set), pairing failure, slider coalescing (only first and last values are written), notifications update state, dropped link goes offline; manager: group fan-out reports unreachable lights, forgetting a light disposes its connection |
+| `test/connection_test.dart` | Connect flow (reads and clock set), pairing failure, slider coalescing (only first and last values are written), notifications update state, dropped link goes offline; manager: group fan-out reports unreachable lights, forgetting a light disposes its connection; auto-connect: scans while a light is offline and connects it when seen (device IDs matched without regard to case), a dropped light starts the scan again, unknown devices are ignored, the add-light screen's hold and the app's pause stop the scan, Bluetooth turning on retries every light |
 | `test/transfer_test.dart` | Export, wipe and import gives identical data; unknown lights get the MAC as ID; merge keeps the local ID; partial export; rejecting other or newer files; store save and load |
 
 `flutter analyze` reports no issues.
+
+`test/widget_test.dart` is not part of the suite. It is the counter-app sample that `flutter create` writes, and it refers to a `MyApp` class this app does not have, so it breaks both commands. Delete it if it reappears, for example after running `flutter create` again in the project.
 
 ### Firmware: compile
 

@@ -1,5 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -39,6 +39,7 @@ class _LcSliderState extends State<LcSlider> {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final v = widget.value.clamp(widget.min, widget.max);
     final text = widget.format?.call(v) ?? '${v.round()}%';
     return Column(
@@ -46,16 +47,20 @@ class _LcSliderState extends State<LcSlider> {
       children: [
         Row(
           children: [
-            Expanded(child: Text(widget.label, style: LcText.body.copyWith(color: Lc.ash))),
-            Text(text, style: LcText.number),
+            Expanded(child: Text(widget.label, style: LcText.body.copyWith(color: p.textSecondary))),
+            Text(text, style: LcText.number.copyWith(color: p.textPrimary)),
           ],
         ),
         const SizedBox(height: Lc.s2),
         SliderTheme(
           data: SliderThemeData(
-            trackHeight: 44,
-            trackShape: _GradientTrack(widget.enabled ? widget.colors : [Lc.haze, Lc.haze]),
-            thumbShape: const _CapsuleThumb(),
+            trackHeight: 46,
+            trackShape: _GradientTrack(
+              widget.enabled ? widget.colors : [p.surfaceHigh, p.surfaceHigh],
+              trackBg: p.surfaceHigh,
+              borderColor: p.border,
+            ),
+            thumbShape: _CapsuleThumb(shadowColor: p.bg),
             overlayShape: SliderComponentShape.noOverlay,
             showValueIndicator: ShowValueIndicator.never,
           ),
@@ -84,7 +89,9 @@ class _LcSliderState extends State<LcSlider> {
 
 class _GradientTrack extends SliderTrackShape with BaseSliderTrackShape {
   final List<Color> colors;
-  const _GradientTrack(this.colors);
+  final Color trackBg;
+  final Color borderColor;
+  const _GradientTrack(this.colors, {required this.trackBg, required this.borderColor});
 
   @override
   void paint(
@@ -103,8 +110,7 @@ class _GradientTrack extends SliderTrackShape with BaseSliderTrackShape {
     final rect = getPreferredRect(parentBox: parentBox, offset: offset, sliderTheme: sliderTheme);
     final rr = RRect.fromRectAndRadius(rect, const Radius.circular(Lc.rControl));
     final canvas = context.canvas;
-    canvas.drawRRect(rr, Paint()..color = Lc.haze);
-    // Active part shows the gradient up to the thumb; the rest stays quiet
+    canvas.drawRRect(rr, Paint()..color = trackBg);
     canvas.save();
     canvas.clipRRect(rr);
     final active = Rect.fromLTRB(rect.left, rect.top, thumbCenter.dx + 12, rect.bottom);
@@ -115,14 +121,22 @@ class _GradientTrack extends SliderTrackShape with BaseSliderTrackShape {
             .createShader(rect),
     );
     canvas.restore();
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = borderColor,
+    );
   }
 }
 
 class _CapsuleThumb extends SliderComponentShape {
-  const _CapsuleThumb();
+  final Color shadowColor;
+  const _CapsuleThumb({required this.shadowColor});
 
   @override
-  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(24, 44);
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) => const Size(24, 46);
 
   @override
   void paint(
@@ -144,7 +158,7 @@ class _CapsuleThumb extends SliderComponentShape {
       Rect.fromCenter(center: center, width: 8 * grow, height: 30 * grow),
       const Radius.circular(4),
     );
-    context.canvas.drawRRect(r, Paint()..color = Lc.dusk.withValues(alpha: 0.35));
+    context.canvas.drawRRect(r, Paint()..color = shadowColor.withValues(alpha: 0.35));
     context.canvas.drawRRect(r.deflate(1.5), Paint()..color = Colors.white);
   }
 }

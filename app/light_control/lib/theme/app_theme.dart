@@ -4,109 +4,149 @@ import 'tokens.dart';
 
 /// Type scale (modular, ratio ~1.25 from 15 px body).
 class LcText {
-  static const hero = TextStyle(fontFamily: Lc.display, fontSize: 44, fontWeight: FontWeight.w600, height: 1.0, letterSpacing: -1.2, color: Lc.moon);
-  static const title = TextStyle(fontFamily: Lc.display, fontSize: 24, fontWeight: FontWeight.w500, height: 1.15, letterSpacing: -0.4, color: Lc.moon);
-  static const heading = TextStyle(fontFamily: Lc.display, fontSize: 17, fontWeight: FontWeight.w500, height: 1.25, color: Lc.moon);
-  static const number = TextStyle(fontFamily: Lc.display, fontSize: 15, fontWeight: FontWeight.w500, height: 1.2, color: Lc.moon, fontFeatures: [FontFeature.tabularFigures()]);
-  static const body = TextStyle(fontFamily: Lc.body, fontSize: 15, height: 1.45, color: Lc.moon);
-  static const bodyStrong = TextStyle(fontFamily: Lc.body, fontSize: 15, height: 1.45, fontWeight: FontWeight.w700, color: Lc.moon);
+  static const hero = TextStyle(
+    fontFamily: Lc.display,
+    fontSize: 48,
+    fontWeight: FontWeight.w600,
+    height: 1.0,
+    letterSpacing: -1.5,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+  static const title = TextStyle(
+    fontFamily: Lc.display,
+    fontSize: 24,
+    fontWeight: FontWeight.w600,
+    height: 1.15,
+    letterSpacing: -0.5,
+  );
+  static const heading = TextStyle(
+    fontFamily: Lc.display,
+    fontSize: 16,
+    fontWeight: FontWeight.w600,
+    height: 1.25,
+  );
+  static const number = TextStyle(
+    fontFamily: Lc.display,
+    fontSize: 14,
+    fontWeight: FontWeight.w500,
+    height: 1.2,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+  static const body = TextStyle(fontFamily: Lc.body, fontSize: 15, height: 1.45);
+  static const bodyStrong = TextStyle(fontFamily: Lc.body, fontSize: 15, height: 1.45, fontWeight: FontWeight.w700);
   static const small = TextStyle(fontFamily: Lc.body, fontSize: 13, height: 1.4, color: Lc.ash);
 }
 
-ThemeData buildTheme() {
-  const scheme = ColorScheme.dark(
-    surface: Lc.dusk,
-    onSurface: Lc.moon,
-    surfaceContainer: Lc.twilight,
-    surfaceContainerHigh: Lc.haze,
-    primary: Lc.lamp,
-    onPrimary: Lc.dusk,
-    secondary: Lc.ash,
-    error: Lc.ember,
-    outline: Lc.line,
+ThemeData buildTheme([Brightness brightness = Brightness.dark]) {
+  final p = brightness == Brightness.dark ? LcPalette.dark : LcPalette.light;
+  final scheme = ColorScheme(
+    brightness: brightness,
+    primary: p.brand,
+    onPrimary: Colors.white,
+    secondary: p.textSecondary,
+    onSecondary: p.bg,
+    error: p.danger,
+    onError: Colors.white,
+    surface: p.bg,
+    onSurface: p.textPrimary,
+    surfaceContainer: p.surfaceSolid,
+    surfaceContainerHigh: p.surfaceHigh,
+    outline: p.border,
   );
   return ThemeData(
     useMaterial3: true,
+    brightness: brightness,
     colorScheme: scheme,
-    scaffoldBackgroundColor: Lc.dusk,
+    extensions: [p],
+    scaffoldBackgroundColor: p.bg,
     fontFamily: Lc.body,
-    textTheme: const TextTheme(
-      headlineLarge: LcText.title,
-      titleLarge: LcText.heading,
-      titleMedium: LcText.bodyStrong,
-      bodyLarge: LcText.body,
-      bodyMedium: LcText.body,
-      bodySmall: LcText.small,
-      labelLarge: LcText.bodyStrong,
+    textTheme: TextTheme(
+      headlineLarge: LcText.title.copyWith(color: p.textPrimary),
+      titleLarge: LcText.heading.copyWith(color: p.textPrimary),
+      titleMedium: LcText.bodyStrong.copyWith(color: p.textPrimary),
+      bodyLarge: LcText.body.copyWith(color: p.textPrimary),
+      bodyMedium: LcText.body.copyWith(color: p.textPrimary),
+      bodySmall: LcText.small.copyWith(color: p.textSecondary),
+      labelLarge: LcText.bodyStrong.copyWith(color: p.textPrimary),
     ),
-    appBarTheme: const AppBarTheme(
-      backgroundColor: Lc.dusk,
+    appBarTheme: AppBarTheme(
+      backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       centerTitle: false,
-      titleTextStyle: LcText.heading,
-      foregroundColor: Lc.moon,
+      titleTextStyle: LcText.heading.copyWith(color: p.textPrimary),
+      foregroundColor: p.textPrimary,
     ),
-    dividerTheme: const DividerThemeData(color: Lc.line, thickness: 1, space: 1),
+    dividerTheme: DividerThemeData(color: p.border, thickness: 1, space: 1),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: Lc.haze,
-      contentTextStyle: LcText.body,
+      backgroundColor: p.surfaceSolid,
+      contentTextStyle: LcText.body.copyWith(color: p.textPrimary),
       behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Lc.rControl)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Lc.rControl),
+        side: BorderSide(color: p.border),
+      ),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: Lc.twilight,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Lc.rPanel)),
-      titleTextStyle: LcText.heading,
-      contentTextStyle: LcText.body,
+      backgroundColor: p.surfaceSolid,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Lc.rPanel),
+        side: BorderSide(color: p.border),
+      ),
+      titleTextStyle: LcText.heading.copyWith(color: p.textPrimary),
+      contentTextStyle: LcText.body.copyWith(color: p.textPrimary),
     ),
-    bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: Lc.twilight,
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: p.surfaceSolid,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       showDragHandle: true,
-      dragHandleColor: Lc.line,
+      dragHandleColor: p.border,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: Lc.dusk,
-      labelStyle: LcText.small,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(Lc.rControl), borderSide: const BorderSide(color: Lc.line)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Lc.rControl), borderSide: const BorderSide(color: Lc.line)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Lc.rControl), borderSide: const BorderSide(color: Lc.moon, width: 1.5)),
+      fillColor: p.surface,
+      labelStyle: LcText.small.copyWith(color: p.textSecondary),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(Lc.rControl), borderSide: BorderSide(color: p.border)),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Lc.rControl), borderSide: BorderSide(color: p.border)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Lc.rControl), borderSide: BorderSide(color: p.brand, width: 1.5)),
     ),
     switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Lc.dusk : Lc.ash),
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : p.textSecondary),
       trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
-      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Lc.lamp : Lc.haze),
+      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? p.brand : p.surfaceHigh),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         minimumSize: const Size(Lc.touch, 52),
         shape: const StadiumBorder(),
         textStyle: LcText.bodyStrong,
-        backgroundColor: Lc.moon,
-        foregroundColor: Lc.dusk,
+        backgroundColor: p.brand,
+        foregroundColor: Colors.white,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(Lc.touch, 52),
         shape: const StadiumBorder(),
-        side: const BorderSide(color: Lc.line),
-        foregroundColor: Lc.moon,
+        side: BorderSide(color: p.border),
+        foregroundColor: p.textPrimary,
         textStyle: LcText.bodyStrong,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(foregroundColor: Lc.moon, textStyle: LcText.bodyStrong, minimumSize: const Size(Lc.touch, Lc.touch)),
+      style: TextButton.styleFrom(
+        foregroundColor: p.textPrimary,
+        textStyle: LcText.bodyStrong,
+        minimumSize: const Size(Lc.touch, Lc.touch),
+      ),
     ),
-    listTileTheme: const ListTileThemeData(
-      iconColor: Lc.ash,
-      titleTextStyle: LcText.body,
-      subtitleTextStyle: LcText.small,
+    listTileTheme: ListTileThemeData(
+      iconColor: p.textSecondary,
+      titleTextStyle: LcText.body.copyWith(color: p.textPrimary),
+      subtitleTextStyle: LcText.small.copyWith(color: p.textSecondary),
       minVerticalPadding: 12,
     ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(color: Lc.moon, linearTrackColor: Lc.haze),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: p.brand, linearTrackColor: p.surfaceHigh),
   );
 }

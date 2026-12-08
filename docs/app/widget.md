@@ -1,6 +1,6 @@
 # Home-screen widget
 
-The Android widget shows one light or one group, chosen in **More > Home-screen widget**. It has 6 buttons: **On**, **Off** and presets **1–4**.
+The Android widget shows one light or one group, chosen in **Settings > Home-screen widget**. It has 6 buttons: **On**, **Off** and presets **1–4**.
 
 ## Parts
 
@@ -9,7 +9,7 @@ The Android widget shows one light or one group, chosen in **More > Home-screen 
 | Widget provider | `android/app/src/main/kotlin/com/lightcontrol/light_control/LightWidgetProvider.kt` |
 | Layout | `android/app/src/main/res/layout/light_widget.xml`, with styles in `res/values/widget_styles.xml` |
 | Widget info | `android/app/src/main/res/xml/light_widget_info.xml`: 4×2 cells, resizable |
-| Drawables | `res/drawable/widget_bg.xml` (twilight panel), `widget_button.xml`, `widget_window.xml` (an arch, tinted at runtime) |
+| Drawables | `res/drawable/widget_bg.xml` (frosted midnight ink card with 1 dp border), `widget_button.xml`, `widget_window.xml` (circular Orb, tinted at runtime) |
 | Manifest | the `LightWidgetProvider` receiver, the `HomeWidgetBackgroundReceiver`, and the launch intent filter |
 | Dart side | `lib/features/widget/home_widget_bridge.dart` |
 
@@ -20,7 +20,7 @@ The Android widget shows one light or one group, chosen in **More > Home-screen 
 - `lc_status`: "On", "Off" or "2 of 3 on"
 - `lc_color`: ARGB of a lit member
 
-The provider puts the title and status on the widget and tints the arch with the color.
+The provider puts the title and status on the widget and tints the Orb with the color.
 
 **Widget to lights.** Each button is a `HomeWidgetBackgroundIntent` with a URI:
 
@@ -33,7 +33,7 @@ The provider puts the title and status on the widget and tints the arch with the
 1. Loads the store file.
 2. Resolves the target to device IDs.
 3. For each light, in parallel: connects (8 s timeout), discovers services, writes one command and disconnects.
-4. Writes "Turned on", "Turned off" or "Preset N" as the status.
+4. Writes `"Turned on"`, `"Turned off"`, or `"Preset N"` if at least one light write succeeded, or `"Light out of reach"` if none succeeded.
 
 Tapping the title area opens the app.
 

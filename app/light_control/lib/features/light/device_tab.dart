@@ -84,8 +84,8 @@ class DeviceTab extends StatelessWidget {
                 onChanged: (v) => set(() => v! ? picked.add(l.id) : picked.remove(l.id)),
                 title: Text(l.name, style: LcText.body),
                 contentPadding: EdgeInsets.zero,
-                activeColor: Lc.moon,
-                checkColor: Lc.dusk,
+                activeColor: Lc.of(c).brand,
+                checkColor: Colors.white,
               ),
             const SizedBox(height: Lc.s3),
             FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Copy settings')),
@@ -140,13 +140,14 @@ class DeviceTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final i = conn.info;
     final light = AppScope.of(context).store.lightById(lightId);
     Widget row(String k, String v) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
           child: Row(children: [
-            Expanded(child: Text(k, style: LcText.body.copyWith(color: Lc.ash))),
-            Flexible(child: Text(v, style: LcText.body, textAlign: TextAlign.right)),
+            Expanded(child: Text(k, style: LcText.body.copyWith(color: p.textSecondary))),
+            Flexible(child: Text(v, style: LcText.body.copyWith(color: p.textPrimary), textAlign: TextAlign.right)),
           ]),
         );
     return RefreshIndicator(
@@ -212,7 +213,7 @@ class DeviceTab extends StatelessWidget {
           OutlinedButton(onPressed: () => _factory(context), child: const Text('Restore factory settings')),
           const SizedBox(height: Lc.s3),
           TextButton(
-            style: TextButton.styleFrom(foregroundColor: Lc.ember),
+            style: TextButton.styleFrom(foregroundColor: p.danger),
             onPressed: () => _forget(context),
             child: const Text('Forget this light'),
           ),

@@ -55,7 +55,14 @@ class AppStore extends ChangeNotifier {
   /// Light shown on the home-screen widget (MAC), or a group (id), or null.
   String? widgetTarget;
 
+  /// Theme preference: 'dark', 'light', or 'system'.
+  String themeMode = 'dark';
+
+  /// Whether the first-run onboarding has been completed or skipped.
+  bool onboardingDone = false;
+
   Timer? _saveTimer;
+  Future<void> _writeChain = Future.value();
 
   Future<void> load() async {
     final s = await backend.load();
@@ -74,6 +81,8 @@ class AppStore extends ChangeNotifier {
         'groups': groups.map((g) => g.toJson()).toList(),
         'scenes': scenes.map((s) => s.toJson()).toList(),
         'widgetTarget': ?widgetTarget,
+        if (themeMode != 'dark') 'themeMode': themeMode,
+        if (onboardingDone) 'onboardingDone': true,
       };
 
   void fromJson(Map<String, dynamic> j) {
@@ -83,17 +92,23 @@ class AppStore extends ChangeNotifier {
     groups = list('groups').map(LightGroup.fromJson).toList();
     scenes = list('scenes').map(Scene.fromJson).toList();
     widgetTarget = j['widgetTarget'] as String?;
+    themeMode = (j['themeMode'] as String?) ?? 'dark';
+    onboardingDone = (j['onboardingDone'] as bool?) ?? false;
   }
 
   void _changed() {
     notifyListeners();
     _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 400), flush);
+    _saveTimer = Timer(const Duration(milliseconds: 400), () {
+      flush().catchError((Object e) => debugPrint('Store save failed: $e'));
+    });
   }
 
-  Future<void> flush() async {
+  Future<void> flush() {
     _saveTimer?.cancel();
-    await backend.save(jsonEncode(toJson()));
+    final payload = jsonEncode(toJson());
+    _writeChain = _writeChain.then((_) => backend.save(payload));
+    return _writeChain;
   }
 
   // ---------- Lights ----------
@@ -167,6 +182,18 @@ class AppStore extends ChangeNotifier {
 
   void setWidgetTarget(String? t) {
     widgetTarget = t;
+    _changed();
+  }
+
+  void setThemeMode(String mode) {
+    if (themeMode == mode) return;
+    themeMode = mode;
+    _changed();
+  }
+
+  void setOnboardingDone(bool done) {
+    if (onboardingDone == done) return;
+    onboardingDone = done;
     _changed();
   }
 

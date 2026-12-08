@@ -18,7 +18,7 @@ class MixTab extends StatefulWidget {
 }
 
 class _MixTabState extends State<MixTab> {
-  List<int>? _pct; // while dragging
+  List<int>? _pct;
   List<bool>? _on;
 
   static const _channels = [
@@ -44,6 +44,7 @@ class _MixTabState extends State<MixTab> {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final s = widget.conn.state;
     if (s == null) return const SizedBox.shrink();
     final pct = _pct ?? [Protocol.toPct(s.r), Protocol.toPct(s.g), Protocol.toPct(s.b)];
@@ -63,7 +64,7 @@ class _MixTabState extends State<MixTab> {
                       label: _channels[i].$1,
                       value: pct[i].toDouble(),
                       enabled: on[i],
-                      colors: [Lc.haze, _channels[i].$2],
+                      colors: [p.surfaceHigh, _channels[i].$2],
                       onChanged: (v) {
                         setState(() => _pct = [...pct]..[i] = v.round());
                         _send();
@@ -92,7 +93,7 @@ class _MixTabState extends State<MixTab> {
         const SizedBox(height: Lc.s3),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: Lc.s2),
-          child: Text('A channel switched off keeps its level for later.', style: LcText.small),
+          child: Text('A channel switched off keeps its level for later.', style: LcText.small.copyWith(color: p.textSecondary)),
         ),
       ],
     );

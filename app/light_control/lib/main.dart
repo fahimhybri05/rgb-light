@@ -1,26 +1,30 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_scope.dart';
 import 'ble/connection_manager.dart';
+import 'ble/presence.dart';
 import 'data/store.dart';
 import 'features/home/home_screen.dart';
+import 'features/onboarding/onboarding_screen.dart';
 import 'features/widget/home_widget_bridge.dart';
 import 'theme/app_theme.dart';
-import 'theme/tokens.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
-    systemNavigationBarColor: Lc.dusk,
-    statusBarIconBrightness: Brightness.light,
+    systemNavigationBarColor: Colors.transparent,
   ));
-  final store = AppStore(FileBackend());
+  final store = AppStore(kIsWeb ? MemoryBackend() : FileBackend());
   await store.load();
-  final lights = ConnectionManager(store);
-  await HomeWidget.registerInteractivityCallback(widgetCallback);
+  final lights = ConnectionManager(store, scanner: kIsWeb ? null : UniversalBleScanner());
+  if (!kIsWeb) {
+    await HomeWidget.registerInteractivityCallback(widgetCallback);
+  }
   runApp(LightControlApp(store: store, lights: lights));
 }
 
@@ -49,7 +53,7 @@ class _LightControlAppState extends State<LightControlApp> with WidgetsBindingOb
     if (s == AppLifecycleState.resumed) widget.lights.resume();
     if (s == AppLifecycleState.paused) {
       widget.lights.pause();
-      widget.store.flush();
+      widget.store.flush().catchError((Object e) => debugPrint('Pause flush failed: $e'));
     }
   }
 
@@ -60,16 +64,32 @@ class _LightControlAppState extends State<LightControlApp> with WidgetsBindingOb
     super.dispose();
   }
 
+  ThemeMode _resolveThemeMode(String m) => switch (m) {
+        'light' => ThemeMode.light,
+        'system' => ThemeMode.system,
+        _ => ThemeMode.dark,
+      };
+
   @override
   Widget build(BuildContext context) {
     return AppScope(
       store: widget.store,
       lights: widget.lights,
-      child: MaterialApp(
-        title: 'Light Control',
-        debugShowCheckedModeBanner: false,
-        theme: buildTheme(),
-        home: const HomeScreen(),
+      child: ListenableBuilder(
+        listenable: widget.store,
+        builder: (context, _) {
+          final mode = _resolveThemeMode(widget.store.themeMode);
+          return MaterialApp(
+            title: 'Light Control',
+            debugShowCheckedModeBanner: false,
+            theme: buildTheme(Brightness.light),
+            darkTheme: buildTheme(Brightness.dark),
+            themeMode: mode,
+            home: (widget.store.onboardingDone || widget.store.lights.isNotEmpty)
+                ? const HomeScreen()
+                : const OnboardingScreen(),
+          );
+        },
       ),
     );
   }

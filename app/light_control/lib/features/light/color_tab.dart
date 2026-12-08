@@ -20,8 +20,7 @@ const kQuickColors = [
   (0x6A00FF, 'UV'),
 ];
 
-/// Color as hue + saturation sliders (the LED has no "value": that is
-/// brightness), quick colors, and brightness. Changes go out live while dragging.
+/// Color as hue + saturation + brightness sliders and quick colors.
 class ColorTab extends StatefulWidget {
   final LightConnection conn;
   final Color accent;
@@ -32,7 +31,7 @@ class ColorTab extends StatefulWidget {
 }
 
 class _ColorTabState extends State<ColorTab> {
-  double? _hue, _sat, _bright; // set while the user drags
+  double? _hue, _sat, _bright;
 
   HSVColor get _deviceHsv => HSVColor.fromColor(widget.conn.state?.color ?? Colors.white);
 
@@ -46,6 +45,7 @@ class _ColorTabState extends State<ColorTab> {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final s = widget.conn.state;
     final hsv = _deviceHsv;
     final hue = _hue ?? hsv.hue;
@@ -57,6 +57,22 @@ class _ColorTabState extends State<ColorTab> {
       children: [
         Panel(
           child: Column(children: [
+            LcSlider(
+              label: 'Brightness',
+              value: _bright ?? (s?.bright ?? 100).toDouble(),
+              colors: [p.surfaceHigh, picked],
+              onChanged: (v) {
+                setState(() => _bright = v);
+                if (s != null) widget.conn.preview(s.copyWith(bright: v.round(), brightNow: v.round(), on: true));
+                widget.conn.send(Protocol.setBrightness(v.round()), key: 'bright').catchError((_) {});
+              },
+              onChangeEnd: (_) => setState(() => _bright = null),
+            ),
+            if (s?.waveActive ?? false) ...[
+              const SizedBox(height: Lc.s2),
+              Text('Moving brightness pauses the light wave until midnight.', style: LcText.small.copyWith(color: p.textSecondary)),
+            ],
+            const SizedBox(height: Lc.s4),
             LcSlider(
               label: 'Hue',
               value: hue,
@@ -80,22 +96,6 @@ class _ColorTabState extends State<ColorTab> {
               },
               onChangeEnd: (_) => setState(() => _sat = null),
             ),
-            const SizedBox(height: Lc.s4),
-            LcSlider(
-              label: 'Brightness',
-              value: _bright ?? (s?.bright ?? 100).toDouble(),
-              colors: [Lc.haze, picked],
-              onChanged: (v) {
-                setState(() => _bright = v);
-                if (s != null) widget.conn.preview(s.copyWith(bright: v.round(), brightNow: v.round(), on: true));
-                widget.conn.send(Protocol.setBrightness(v.round()), key: 'bright').catchError((_) {});
-              },
-              onChangeEnd: (_) => setState(() => _bright = null),
-            ),
-            if (s?.waveActive ?? false) ...[
-              const SizedBox(height: Lc.s2),
-              Text('Moving brightness pauses the light wave until midnight.', style: LcText.small),
-            ],
           ]),
         ),
         const SizedBox(height: Lc.s4),
@@ -114,15 +114,18 @@ class _ColorTabState extends State<ColorTab> {
                     customBorder: const CircleBorder(),
                     onTap: () => widget.conn.send(Protocol.setColor(rgb)).catchError((_) {}),
                     child: Container(
-                      width: 48,
-                      height: 48,
+                      width: 46,
+                      height: 46,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: Color(0xFF000000 | rgb),
                         shape: BoxShape.circle,
-                        border: Border.all(color: s?.shownRgb == rgb ? Lc.moon : Lc.line, width: s?.shownRgb == rgb ? 3 : 1),
+                        border: Border.all(
+                          color: s?.shownRgb == rgb ? p.textPrimary : p.border,
+                          width: s?.shownRgb == rgb ? 3 : 1,
+                        ),
                       ),
-                      child: name == 'UV' ? Text('UV', style: LcText.small.copyWith(color: Lc.moon, fontWeight: FontWeight.w700)) : null,
+                      child: name == 'UV' ? Text('UV', style: LcText.small.copyWith(color: Colors.white, fontWeight: FontWeight.w700)) : null,
                     ),
                   ),
                 ),

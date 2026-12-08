@@ -1,108 +1,79 @@
 # App screens
 
-Files: `lib/features/`. Every screen gets the store and the connection manager from `AppScope.of(context)`, and rebuilds with `ListenableBuilder`.
+Files: `lib/features/`. Every screen gets the store and connection manager from `AppScope.of(context)` and rebuilds with `ListenableBuilder`.
+
+## Onboarding (`features/onboarding/onboarding_screen.dart`)
+
+Shown on first launch when no lights are stored and onboarding has not been dismissed:
+1. **Welcome:** Luminous Orb intro.
+2. **Permissions primer:** Explains Bluetooth access before triggering `UniversalBle.requestPermissions()`.
+3. **Ready to pair:** Introduces the default PIN (`123456`) and launches **Add a light** (or can be skipped).
 
 ## Home (`features/home/`)
 
-`HomeScreen` has a bottom navigation bar with 3 tabs, reachable with a thumb: **Lights**, **Scenes** and **More**. On start it asks for Bluetooth permission and connects all known lights.
+`HomeScreen` has a `FloatingNavPill` at the bottom with 4 tabs: **Home**, **Scenes**, **Routines**, and **Settings**, over a live `AmbientBleed` tinted by active lights. On start it requests Bluetooth permission and connects all known lights. Lights then connect on their own: while the app is open and a light is offline, the app watches for it, and connects it as soon as it is powered on or comes back in range. Turning Bluetooth back on reconnects every light. See [ble.md](ble.md#connection_managerdart--connectionmanager).
 
 ### Lights tab (`lights_tab.dart`)
 
-The top of the tab has:
-- the title, a count ("2 of 3 on")
-- an **Add a light** button
-- **group chips**: "All lights", one chip per group, and "New group". Long-press a group chip to edit the group.
-- a **Bluetooth notice** when Bluetooth is off, not allowed or missing. It says how to fix it.
-- with a group chosen, the **group panel** (below)
-
-Below that is the **grid of `LightTile`s**: each light's arch window with its live color, its name, a status line ("62%", "62% wave", "Off", "Out of reach"), and a power button.
-- Tap the window to open the light.
-- The power button turns the light on or off. When the light is offline it becomes **retry**.
-
-Empty states:
-- No lights: an invitation to search, with the default PIN.
-- An empty group: a pointer to the group editor.
+- **Header:** Time-aware greeting ("Good morning/afternoon/evening"), count ("3 of 5 lights on"), a master **All on / All off** pill, and an **Add** (`+`) button.
+- **Room/group chips:** "All lights", one chip per group (long-press to edit), and "New group".
+- **Quick scenes strip:** Horizontal 1-tap pills for saved scenes when viewing all lights.
+- **Group panel:** Slides in smoothly when a group is selected.
+- **Bluetooth notice:** Shown if Bluetooth is off, unauthorized, or unsupported.
+- **Grid of `LightTile`s:** Frosted glass cards with a `Hero` `LightOrb`, name, status ("62%", "62% · Wave", "Off", "Out of reach"), and inline power/retry button. Long-press opens quick actions (power, blink to identify, open controls).
 
 ## Add a light (`features/scan/scan_screen.dart`)
 
-1. The screen scans for 20 s, filtered by the service UUID. "Search again" restarts the scan.
-2. Each light is listed with:
-   - a small window in its advertised color, read from the manufacturer data before connecting
-   - its name
-   - its signal strength
-3. Lights already added show "Added". Lights with a newer protocol show "Needs a newer app" and can't be tapped.
-4. Tap a light, then confirm in the pairing dialog, which explains the PIN. The light is added to the store and connected, and the OS asks for the PIN.
-5. On success, name the light. The new name is sent with the `name` op. If an import already holds a config for this MAC, that config is sent too.
-6. On failure, the light is removed again and the reason is shown.
+3-step guided wizard:
+1. **Discover (Step 1 of 3):** Animated concentric radar rings (`_RadarPainter`) scanning for 20 s filtered by the service UUID. The app's background auto-connect scan pauses while this screen is open and resumes when it closes. Discovered lights show their advertised color `LightOrb`, name, and signal strength.
+2. **Pair (Step 2 of 3):** Bottom sheet explaining the 6-digit PIN (`123456`), followed by connection and OS pairing.
+3. **Name & place (Step 3 of 3):** Bottom sheet to name the light, optionally **Blink** (`identify`) to confirm which bulb it is, and optionally assign it to a room/group.
 
 ## Light (`features/light/`)
 
 `LightScreen` has:
-- **On top:** the hero. A large arch window shows the light live, with the brightness in force as a big number, a status line, and a **Turn on/off** button. The status line reads "Following the light wave", "Wave paused until midnight", "Blinking so you can find it" or "Off".
-- **At the bottom:** tabs for the sections, within thumb reach.
-- **Offline:** an "Out of reach" state with **Connect**.
-- **Light protocol newer than the app:** an "Update Light Control" message.
-- **Rejected commands:** shown as toasts.
+- **Ambient background:** Full-screen `AmbientBleed` tinted by the light's live color.
+- **App bar:** Light name and a top-right **On/Off** pill.
+- **Hero:** Interactive **Circular Hue Ring** around the `Hero` `LightOrb` (drag around the ring to shift hue live), animated `%` brightness counter, and status pill ("Following daylight wave", "Wave paused until midnight", "Blinking so you can find it", "Off").
+- **Bottom control deck:** 5-segment frosted pill (`Color · Mix · Presets · Routines · Device`).
+- **Offline / newer protocol / errors:** "Out of reach" state with **Connect**, "Update Light Control" if `proto` is newer, and toasts for rejected commands.
 
-| Tab | File | Contents |
+| Section | File | Contents |
 |---|---|---|
-| Color | `color_tab.dart` | Hue and saturation sliders, then brightness. All three send live while dragging. 9 quick colors, the same as the web page. A note when moving brightness pauses the wave. |
-| Mix | `mix_tab.dart` | Red, green and blue: a level slider and a switch each. A switched-off channel keeps its level. |
-| Presets | `presets_tab.dart` | 4 arch tiles in the presets' colors. Tap to use; long-press or **Save here** to store the current look, after a confirmation. |
-| Schedule | `schedule_tab.dart` | Daily on/off with time pickers, and the 4 preset times with switches. Edits stay local until **Save schedule**. |
-| Wave | `wave_tab.dart` | A paused banner with **Resume**. Daylight curve: a switch, the drag-to-edit chart, exact per-hour fields and **Reset to daylight shape**. Breathing pulse: a switch, from/to times, lowest/highest and seconds per breath. Edits stay local until **Save wave**. |
-| Device | `device_tab.dart` | Name, find this light, copy settings to other lights, change PIN, update firmware, and an about panel (firmware, uptime, last restart, clock, phones connected, address, free memory). Pull down to refresh. Restore factory settings; forget this light. |
-
-The **accent** of the light's screens (tab indicator, switches, sliders, chart) comes from the light's own color. `Lc.accentFrom()` keeps it readable: very dark colors fall back to lamp white, and an off light uses grey.
+| Color | `color_tab.dart` | Brightness, Hue, and Saturation sliders (live while dragging), plus 9 quick colors. |
+| Mix | `mix_tab.dart` | Red, green, and blue channel sliders and switches. |
+| Presets | `presets_tab.dart` | 2×2 frosted cards with `LightOrb` swatches; tap to use, long-press or tap **Save** to store. |
+| Routines | `schedule_tab.dart`, `wave_tab.dart` | Sub-toggle between **Schedule** (daily on/off + 4 preset times) and **Daylight wave** (interactive `WaveChart`, per-hour fields, daylight reset, breathing pulse). |
+| Device | `device_tab.dart` | Rename, find this light (blink), copy settings to other lights, change PIN, update firmware, device diagnostics (pull to refresh), factory reset, forget light. |
 
 ## Groups (`features/groups/`)
 
-- **`group_editor.dart`:** a bottom sheet to create or edit a group (name and a checklist of lights), or delete it.
-- **`group_panel.dart`:** shown on the Lights tab when a group is chosen. It has:
-  - **All on** / **All off**
-  - brightness, sent when you let go
-  - 8 colors
-  - presets 1–4: each light uses its own preset N
-
-  Commands go to every member in parallel. Members out of reach are listed under "Not reached".
+- **`group_editor.dart`:** Bottom sheet to create, edit, or delete a group.
+- **`group_panel.dart`:** Shown on the Home tab when a group is chosen: **All on / All off**, brightness slider, 8 color swatches, presets 1–4, and a "Not reached" list for offline members.
 
 ## Scenes (`features/scenes/scenes_screen.dart`)
 
-- **Save current look:** a sheet with the scene name and the connected lights to include (all checked). It stores each light's power, color, channels and brightness.
-- **Scene cards:** each shows the name and small windows in the stored colors. Tap to apply: every light gets one `set` with `mx` + levels + switches + `br` + `on`. A toast says how many lights were out of reach.
-- **Card menu:** update from the current look, or delete.
+- **New scene:** Captures connected lights' power, color, channels, and brightness.
+- **Scene cards:** Frosted cards with a gradient mesh from the scene's colors and a cluster of mini `LightOrb`s. Tap to apply (`Applying…` indicator + toast with any unreachable lights). Menu to update or delete.
 
-## More (`features/settings/more_screen.dart`)
+## Routines (`features/routines/routines_screen.dart`)
 
+Cross-light overview showing every known light's daily schedule and daylight wave status, with one-tap wave resume when paused and direct navigation into that light's Routines section.
+
+## Settings (`features/settings/more_screen.dart`)
+
+- **Appearance:** Theme selector (**Dark**, **Light**, **System**).
 - **Back up and move:** Export settings, Import settings.
-- **Home-screen widget:** choose the light or group the widget controls.
-- **Help:** the pairing PIN, a forgotten PIN (BOOT button reset), and a light that stays out of reach.
+- **Home-screen widget:** Choose the light or group the widget controls.
+- **Help:** Pairing PIN, forgotten PIN (8 s BOOT button reset), out-of-reach tips.
 - **Open-source licenses.**
 
 ## Export and import (`features/transfer/transfer_screen.dart`)
 
-- **`ExportScreen`:**
-  - Choose **Everything** or **Chosen lights**.
-  - Lights never connected are listed; they export without settings.
-  - **Export and share** reads fresh configs from the lights in reach, writes `light-control-export.json`, and opens the share sheet.
-- **`startImport()`:**
-  - Pick a `.json` file. A bad file shows its reason and nothing changes.
-  - **`ImportScreen`** shows what is in the file, then asks:
-    - **Add to what is here** or **Replace what is here** (replace asks for confirmation)
-    - **Send settings to the lights**, on by default
-  - After the import, the app reconnects.
+- **`ExportScreen`:** Export everything or chosen lights to `light-control-export.json` via `share_plus`.
+- **`ImportScreen`:** Preview file contents, merge or replace local data, and optionally send configs to connected lights.
 
 ## Firmware update (`features/ota/ota_screen.dart`)
 
-- **Shows:** the installed version, and the new one, either bundled (`assets/firmware/`) or chosen as a `.bin` file. A file must start with the ESP32 image magic byte `0xE9`, so the merged image is refused.
-- **Blocks the update** when the phone is under 30 % battery and not charging.
-- **During the update:**
-  - the screen stays on
-  - a progress bar shows how much was sent
-  - **Cancel update** sends `abort`
-  - the back button is disabled
-- **Result:** "The light is restarting…", or a reason (the light always keeps its current firmware on failure).
-
-## Widget (`features/widget/home_widget_bridge.dart`)
-
-See [widget.md](widget.md).
+- Shows installed and target versions (bundled `assets/firmware/` or picked `.bin`, verified for `0xE9` magic byte).
+- Blocks updates below 30 % battery when not charging, keeps the screen awake, shows progress, and allows **Cancel update**.

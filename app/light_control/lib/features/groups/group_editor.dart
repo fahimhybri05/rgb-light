@@ -31,6 +31,7 @@ class _GroupEditorState extends State<_GroupEditor> {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final store = AppScope.of(context).store;
     final editing = widget.group != null;
     return Padding(
@@ -39,18 +40,18 @@ class _GroupEditorState extends State<_GroupEditor> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(editing ? 'Edit group' : 'New group', style: LcText.title),
+          Text(editing ? 'Edit group' : 'New group', style: LcText.title.copyWith(color: p.textPrimary)),
           const SizedBox(height: Lc.s4),
           TextField(
             controller: _name,
             autofocus: !editing,
             maxLength: 24,
-            style: LcText.body,
+            style: LcText.body.copyWith(color: p.textPrimary),
             decoration: const InputDecoration(labelText: 'Group name, like Bedroom'),
             onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: Lc.s2),
-          Text('Lights in this group', style: LcText.small),
+          Text('Lights in this group', style: LcText.small.copyWith(color: p.textSecondary)),
           ConstrainedBox(
             constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.4),
             child: ListView(
@@ -60,11 +61,11 @@ class _GroupEditorState extends State<_GroupEditor> {
                   CheckboxListTile(
                     value: _members.contains(l.mac),
                     onChanged: (v) => setState(() => v! ? _members.add(l.mac) : _members.remove(l.mac)),
-                    title: Text(l.name, style: LcText.body),
+                    title: Text(l.name, style: LcText.body.copyWith(color: p.textPrimary)),
                     secondary: CircleAvatar(radius: 10, backgroundColor: l.lastColor),
                     contentPadding: EdgeInsets.zero,
-                    activeColor: Lc.moon,
-                    checkColor: Lc.dusk,
+                    activeColor: p.brand,
+                    checkColor: Colors.white,
                   ),
               ],
             ),
@@ -74,7 +75,7 @@ class _GroupEditorState extends State<_GroupEditor> {
             children: [
               if (editing)
                 TextButton(
-                  style: TextButton.styleFrom(foregroundColor: Lc.ember),
+                  style: TextButton.styleFrom(foregroundColor: p.danger),
                   onPressed: () async {
                     if (await confirm(context,
                         title: 'Delete "${widget.group!.name}"?',

@@ -1,24 +1,127 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Design tokens: "Dusk window".
-///
-/// The room is dusk violet, never black. The only accent is the light itself:
-/// each screen takes its accent from the color of the light it shows. Glow
-/// comes only from lights; panels are flat. See docs/app/design.md.
-class Lc {
-  // Palette
-  static const dusk = Color(0xFF17162A); // background: the room after sunset
-  static const twilight = Color(0xFF221F3A); // panels
-  static const haze = Color(0xFF2E2A4D); // raised controls, slider tracks
-  static const line = Color(0xFF3B3660); // hairlines, outlines
-  static const moon = Color(0xFFECE8FF); // primary text
-  static const ash = Color(0xFF9A94BD); // secondary text
-  static const ember = Color(0xFFFF6B7A); // errors and destructive actions
-  static const offGlass = Color(0xFF3A3656); // a window with the light off
+/// Theme-adaptive color palette for "Afterglow".
+@immutable
+class LcPalette extends ThemeExtension<LcPalette> {
+  final bool isDark;
+  final Color bg;
+  final Color surface;
+  final Color surfaceSolid;
+  final Color surfaceHigh;
+  final Color border;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color brand;
+  final Color danger;
+  final Color offOrb;
 
-  /// Accent when no light is in context (empty states, app-level screens):
-  /// a warm lamp white, the color of preset 1.
-  static const lamp = Color(0xFFFFD9A8);
+  const LcPalette({
+    required this.isDark,
+    required this.bg,
+    required this.surface,
+    required this.surfaceSolid,
+    required this.surfaceHigh,
+    required this.border,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.brand,
+    required this.danger,
+    required this.offOrb,
+  });
+
+  static const dark = LcPalette(
+    isDark: true,
+    bg: Color(0xFF0A0A12),
+    surface: Color(0x0FFFFFFF),
+    surfaceSolid: Color(0xFF151424),
+    surfaceHigh: Color(0x1CFFFFFF),
+    border: Color(0x1AFFFFFF),
+    textPrimary: Color(0xFFF4F3FA),
+    textSecondary: Color(0xFFA09FB8),
+    brand: Color(0xFF8B7CFF),
+    danger: Color(0xFFFF6B7A),
+    offOrb: Color(0xFF242238),
+  );
+
+  static const light = LcPalette(
+    isDark: false,
+    bg: Color(0xFFF4F3FA),
+    surface: Color(0xC7FFFFFF),
+    surfaceSolid: Color(0xFFFFFFFF),
+    surfaceHigh: Color(0xF2FFFFFF),
+    border: Color(0x14121026),
+    textPrimary: Color(0xFF121026),
+    textSecondary: Color(0xFF636080),
+    brand: Color(0xFF6558F5),
+    danger: Color(0xFFE0485A),
+    offOrb: Color(0xFFDCD9EB),
+  );
+
+  @override
+  LcPalette copyWith({
+    bool? isDark,
+    Color? bg,
+    Color? surface,
+    Color? surfaceSolid,
+    Color? surfaceHigh,
+    Color? border,
+    Color? textPrimary,
+    Color? textSecondary,
+    Color? brand,
+    Color? danger,
+    Color? offOrb,
+  }) {
+    return LcPalette(
+      isDark: isDark ?? this.isDark,
+      bg: bg ?? this.bg,
+      surface: surface ?? this.surface,
+      surfaceSolid: surfaceSolid ?? this.surfaceSolid,
+      surfaceHigh: surfaceHigh ?? this.surfaceHigh,
+      border: border ?? this.border,
+      textPrimary: textPrimary ?? this.textPrimary,
+      textSecondary: textSecondary ?? this.textSecondary,
+      brand: brand ?? this.brand,
+      danger: danger ?? this.danger,
+      offOrb: offOrb ?? this.offOrb,
+    );
+  }
+
+  @override
+  LcPalette lerp(ThemeExtension<LcPalette>? other, double t) {
+    if (other is! LcPalette) return this;
+    return LcPalette(
+      isDark: t < 0.5 ? isDark : other.isDark,
+      bg: Color.lerp(bg, other.bg, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      surfaceSolid: Color.lerp(surfaceSolid, other.surfaceSolid, t)!,
+      surfaceHigh: Color.lerp(surfaceHigh, other.surfaceHigh, t)!,
+      border: Color.lerp(border, other.border, t)!,
+      textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
+      textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
+      brand: Color.lerp(brand, other.brand, t)!,
+      danger: Color.lerp(danger, other.danger, t)!,
+      offOrb: Color.lerp(offOrb, other.offOrb, t)!,
+    );
+  }
+}
+
+/// Design tokens: "Afterglow".
+class Lc {
+  // Legacy dark constants kept for static contexts / fallbacks
+  static const dusk = Color(0xFF0A0A12);
+  static const twilight = Color(0xFF151424);
+  static const haze = Color(0xFF222038);
+  static const line = Color(0x1AFFFFFF);
+  static const moon = Color(0xFFF4F3FA);
+  static const ash = Color(0xFFA09FB8);
+  static const ember = Color(0xFFFF6B7A);
+  static const offGlass = Color(0xFF242238);
+  static const lamp = Color(0xFF8B7CFF); // Iris Violet brand accent
+  static const warmLamp = Color(0xFFFFD9A8);
+
+  /// Read the active theme palette from context.
+  static LcPalette of(BuildContext context) =>
+      Theme.of(context).extension<LcPalette>() ?? LcPalette.dark;
 
   // Type
   static const display = 'Unbounded';
@@ -27,29 +130,32 @@ class Lc {
   // Spacing (4-pt grid)
   static const s1 = 4.0, s2 = 8.0, s3 = 12.0, s4 = 16.0, s5 = 24.0, s6 = 32.0, s7 = 48.0;
 
-  // Radii: a hierarchy, not one value for everything
-  static const rArch = 999.0; // window tops: lights only
-  static const rPanel = 20.0;
-  static const rControl = 14.0;
+  // Radii
+  static const rArch = 999.0;
+  static const rPanel = 24.0;
+  static const rControl = 16.0;
   static const rPill = 999.0;
 
   // Motion
-  static const quick = Duration(milliseconds: 160); // answers a touch
-  static const settle = Duration(milliseconds: 320); // a light changes color
+  static const quick = Duration(milliseconds: 120);
+  static const settle = Duration(milliseconds: 280);
+  static const hero = Duration(milliseconds: 360);
+  static const bleed = Duration(milliseconds: 450);
   static const curve = Curves.easeOutCubic;
 
   /// Minimum touch target.
   static const touch = 48.0;
 
   /// Text color that reads on top of [c].
-  static Color onColor(Color c) => c.computeLuminance() > 0.45 ? dusk : moon;
+  static Color onColor(Color c) => c.computeLuminance() > 0.45 ? const Color(0xFF121026) : const Color(0xFFF4F3FA);
 
-  /// A light's color made usable as a UI accent on dusk: very dark colors
-  /// (or off) fall back to [lamp], so the accent never disappears.
-  static Color accentFrom(Color c, {bool on = true}) {
-    if (!on) return ash;
+  /// A light's color made usable as a UI accent on the active background.
+  static Color accentFrom(Color c, {bool on = true, bool isDark = true}) {
+    if (!on) return isDark ? LcPalette.dark.textSecondary : LcPalette.light.textSecondary;
     final hsl = HSLColor.fromColor(c);
-    if (hsl.lightness < 0.18) return lamp;
-    return hsl.withLightness(hsl.lightness.clamp(0.45, 0.78)).toColor();
+    if (hsl.lightness < 0.16) return isDark ? LcPalette.dark.brand : LcPalette.light.brand;
+    final minL = isDark ? 0.48 : 0.34;
+    final maxL = isDark ? 0.78 : 0.54;
+    return hsl.withLightness(hsl.lightness.clamp(minL, maxL)).toColor();
   }
 }

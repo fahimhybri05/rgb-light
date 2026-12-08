@@ -1,15 +1,18 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:universal_ble/universal_ble.dart';
 
 import '../../app_scope.dart';
+import '../../ble/connection_manager.dart';
 import '../../ble/protocol.dart';
 import '../../models/home_models.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
-import '../../widgets/arch_window.dart';
 import '../../widgets/common.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/light_orb.dart';
 
 class _Found {
   final BleDevice device;
@@ -18,7 +21,7 @@ class _Found {
   String get name => (device.name?.isNotEmpty ?? false) ? device.name! : 'Unnamed light';
 }
 
-/// Find lights nearby, pair with one, name it.
+/// 3-step guided wizard: 1. Radar scan, 2. Guided pairing, 3. Name & place.
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
 
@@ -26,18 +29,30 @@ class ScanScreen extends StatefulWidget {
   State<ScanScreen> createState() => _ScanScreenState();
 }
 
-class _ScanScreenState extends State<ScanScreen> {
+class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateMixin {
   final Map<String, _Found> _found = {};
   StreamSubscription<BleDevice>? _sub;
+  late final AnimationController _radar = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200))..repeat();
+
   bool _scanning = false;
-  String? _adding; // device being paired
+  String? _adding;
   String? _error;
+  int _step = 1; // 1 = discover, 2 = pair, 3 = name & place
+  int _scanGen = 0; // so an old 20 s timer cannot stop a newer search
+  ConnectionManager? _held; // set while this screen pauses auto-connect scanning
 
   @override
   void initState() {
     super.initState();
     _sub = UniversalBle.scanStream.listen(_onDevice);
-    _start();
+    // the app's auto-connect scan pauses while this screen owns the radio
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final lights = AppScope.of(context).lights;
+      _held = lights;
+      await lights.holdScan();
+      if (mounted) _start();
+    });
   }
 
   void _onDevice(BleDevice d) {
@@ -53,12 +68,16 @@ class _ScanScreenState extends State<ScanScreen> {
     setState(() {
       _error = null;
       _scanning = true;
+      _step = 1;
     });
     try {
       await UniversalBle.startScan(scanFilter: ScanFilter(withServices: [LcUuids.service]));
-      // Scanning drains the battery: stop after 20 s; the user can search again
-      Future.delayed(const Duration(seconds: 20), _stop);
+      final gen = ++_scanGen;
+      Future.delayed(const Duration(seconds: 20), () {
+        if (gen == _scanGen) _stop();
+      });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _scanning = false;
         _error = 'Could not search. Check that Bluetooth is on and allowed for Light Control.';
@@ -76,17 +95,59 @@ class _ScanScreenState extends State<ScanScreen> {
 
   Future<void> _add(_Found f) async {
     final scope = AppScope.of(context);
-    final ok = await confirm(
-      context,
-      title: 'Pair with ${f.name}',
-      body: 'Your phone will ask for a PIN. Enter the light\'s PIN: 123456, unless you changed it.',
-      action: 'Pair',
+    final p = Lc.of(context);
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (c) => Padding(
+        padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s5),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                LightOrb(
+                  color: Color(0xFF000000 | (f.adv?.rgb ?? 0x8B7CFF)),
+                  on: f.adv?.on ?? true,
+                  brightness: f.adv?.bright ?? 85,
+                  glow: 0.6,
+                  size: 44,
+                ),
+                const SizedBox(width: Lc.s4),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Pair with ${f.name}', style: LcText.title.copyWith(color: p.textPrimary)),
+                      Text('Step 2 of 3 · Security check', style: LcText.small.copyWith(color: p.textSecondary)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: Lc.s4),
+            GlassCard(
+              child: Text(
+                'Your phone will ask for a 6-digit PIN. Enter 123456, unless you already changed this light\'s PIN.',
+                style: LcText.body.copyWith(color: p.textPrimary),
+              ),
+            ),
+            const SizedBox(height: Lc.s5),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Start pairing')),
+          ],
+        ),
+      ),
     );
-    if (!ok || !mounted) return;
+    if (ok != true || !mounted) return;
+
     await _stop();
     final id = f.device.deviceId;
     final known = scope.store.lightById(id);
-    setState(() => _adding = id);
+    setState(() {
+      _adding = id;
+      _step = 2;
+    });
+
     if (known == null) {
       scope.store.upsertLight(KnownLight(
         id: id,
@@ -96,35 +157,48 @@ class _ScanScreenState extends State<ScanScreen> {
         addedAt: DateTime.now().millisecondsSinceEpoch,
       ));
     }
+
     final conn = scope.lights.of(id);
     try {
       await conn.connect();
     } catch (_) {
       if (known == null) scope.store.removeLight(id);
       if (mounted) {
-        setState(() => _adding = null);
-        toast(context, conn.problem ?? 'Could not pair.');
+        setState(() {
+          _adding = null;
+          _step = 1;
+        });
+        toast(context, conn.problem ?? 'Could not pair. Check the PIN and try again.');
       }
       return;
     }
     if (!mounted) return;
-    // A light imported earlier (same MAC, other ID) becomes this one
+
     final mac = conn.info?.mac ?? '';
     final twin = scope.store.lightByMac(mac);
     if (twin != null && twin.id != id) scope.store.removeLight(twin.id);
+
+    setState(() => _step = 3);
     final current = conn.config?.name ?? f.name;
-    final name = await askText(context,
-        title: 'Name this light', label: 'Name, like Desk or Aquarium', initial: twin?.name ?? current, action: 'Save name');
-    final finalName = (name == null || name.isEmpty) ? current : name;
+    final result = await _askNameAndGroup(initialName: twin?.name ?? current, conn: conn);
+    final finalName = (result.name == null || result.name!.isEmpty) ? current : result.name!;
+
     scope.store.upsertLight((scope.store.lightById(id) ??
             KnownLight(id: id, mac: mac, name: finalName, addedAt: DateTime.now().millisecondsSinceEpoch))
         .copyWith(mac: mac, name: finalName, config: conn.config?.copyWith(name: finalName)));
+
+    if (result.groupId != null && mac.isNotEmpty) {
+      final grp = scope.store.groups.where((g) => g.id == result.groupId).firstOrNull;
+      if (grp != null && !grp.members.contains(mac)) {
+        scope.store.saveGroup(grp.copyWith(members: [...grp.members, mac]));
+      }
+    }
+
     if (finalName != current) {
       try {
         await conn.send(Protocol.name(finalName));
       } catch (_) {}
     }
-    // Apply a config remembered from an import, if any
     if (twin?.config != null) {
       try {
         await conn.send(Protocol.config(twin!.config!));
@@ -134,91 +208,280 @@ class _ScanScreenState extends State<ScanScreen> {
     if (mounted) Navigator.pop(context);
   }
 
+  Future<({String? name, String? groupId})> _askNameAndGroup({
+    required String initialName,
+    required dynamic conn,
+  }) async {
+    final scope = AppScope.of(context);
+    final ctl = TextEditingController(text: initialName);
+    String? pickedGroup;
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      isDismissible: false,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) {
+          final p = Lc.of(c);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, MediaQuery.of(c).viewInsets.bottom + Lc.s5),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Name this light', style: LcText.title.copyWith(color: p.textPrimary)),
+                const SizedBox(height: Lc.s1),
+                Text('Step 3 of 3 · Almost done', style: LcText.small.copyWith(color: p.textSecondary)),
+                const SizedBox(height: Lc.s4),
+                TextField(
+                  controller: ctl,
+                  autofocus: true,
+                  maxLength: 20,
+                  style: LcText.body.copyWith(color: p.textPrimary),
+                  decoration: const InputDecoration(labelText: 'Name, like Desk lamp or Bedside'),
+                ),
+                if (scope.store.groups.isNotEmpty) ...[
+                  const SizedBox(height: Lc.s2),
+                  Text('Add to a room (optional)', style: LcText.small.copyWith(color: p.textSecondary)),
+                  const SizedBox(height: Lc.s2),
+                  Wrap(
+                    spacing: Lc.s2,
+                    runSpacing: Lc.s2,
+                    children: [
+                      for (final g in scope.store.groups)
+                        ChoiceChip(
+                          label: Text(g.name),
+                          selected: pickedGroup == g.id,
+                          onSelected: (v) => set(() => pickedGroup = v ? g.id : null),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: Lc.s4),
+                Row(
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => conn.send(Protocol.identify()).catchError((_) {}),
+                      icon: const Icon(Icons.flare_rounded, size: 18),
+                      label: const Text('Blink'),
+                    ),
+                    const SizedBox(width: Lc.s3),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => Navigator.pop(c, true),
+                        child: const Text('Save light'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    return (name: saved == true ? ctl.text.trim() : null, groupId: pickedGroup);
+  }
+
   @override
   void dispose() {
+    _radar.dispose();
     _sub?.cancel();
-    _stop();
+    _scanGen++;
+    final held = _held;
+    _stop().whenComplete(() => held?.releaseScan());
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final store = AppScope.of(context).store;
     final list = _found.values.toList()..sort((a, b) => (b.device.rssi ?? -999).compareTo(a.device.rssi ?? -999));
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Add a light')),
-      body: ListView(
-        padding: const EdgeInsets.all(Lc.s4),
+      body: Stack(
         children: [
-          Text(
-            _scanning ? 'Searching for lights nearby' : 'Search finished',
-            style: LcText.heading,
+          AmbientBleed(colors: [p.brand], intensity: 0.9),
+          SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Lc.s2, Lc.s2, Lc.s4, Lc.s2),
+                  child: Row(
+                    children: [
+                      IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back_rounded)),
+                      Expanded(child: Text('Add a light', style: LcText.heading.copyWith(color: p.textPrimary))),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: Lc.s3, vertical: Lc.s1),
+                        decoration: BoxDecoration(
+                          color: p.surface,
+                          borderRadius: BorderRadius.circular(Lc.rPill),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Text('Step $_step of 3', style: LcText.small.copyWith(color: p.textSecondary)),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s2, Lc.s4, Lc.s6),
+                    children: [
+                      SizedBox(
+                        height: 210,
+                        child: AnimatedBuilder(
+                          animation: _radar,
+                          builder: (context, _) => CustomPaint(
+                            painter: _RadarPainter(
+                              progress: _scanning ? _radar.value : 0.35,
+                              color: p.brand,
+                              scanning: _scanning,
+                            ),
+                            child: Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 52,
+                                    height: 52,
+                                    decoration: BoxDecoration(
+                                      color: p.surfaceSolid,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: p.brand.withValues(alpha: 0.5), width: 1.5),
+                                    ),
+                                    child: Icon(
+                                      _scanning ? Icons.bluetooth_searching_rounded : Icons.bluetooth_rounded,
+                                      color: p.brand,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _scanning ? 'Looking for lights nearby' : 'Search finished',
+                        textAlign: TextAlign.center,
+                        style: LcText.title.copyWith(color: p.textPrimary),
+                      ),
+                      const SizedBox(height: Lc.s1),
+                      Text(
+                        'Keep the light powered and within a few meters.',
+                        textAlign: TextAlign.center,
+                        style: LcText.small.copyWith(color: p.textSecondary),
+                      ),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: Lc.s3),
+                          child: GlassCard(
+                            tint: p.danger.withValues(alpha: 0.12),
+                            child: Text(_error!, style: LcText.body.copyWith(color: p.danger)),
+                          ),
+                        ),
+                      const SizedBox(height: Lc.s5),
+                      for (final f in list) _row(f, store.lightById(f.device.deviceId) != null),
+                      if (!_scanning && list.isEmpty)
+                        GlassCard(
+                          child: Text(
+                            'No lights found. Check that the light has power and the BLE firmware, then search again.',
+                            style: LcText.body.copyWith(color: p.textSecondary),
+                          ),
+                        ),
+                      const SizedBox(height: Lc.s4),
+                      if (!_scanning)
+                        OutlinedButton.icon(
+                          onPressed: _start,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Search again'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: Lc.s1),
-          Text('Keep the light powered and within a few meters.', style: LcText.small),
-          const SizedBox(height: Lc.s3),
-          if (_scanning) const LinearProgressIndicator(minHeight: 2),
-          if (_error != null) Padding(padding: const EdgeInsets.only(top: Lc.s3), child: Text(_error!, style: LcText.body.copyWith(color: Lc.ember))),
-          const SizedBox(height: Lc.s4),
-          for (final f in list) _row(f, store.lightById(f.device.deviceId) != null),
-          if (!_scanning && list.isEmpty)
-            Text('No lights found. Check the light has power and the BLE firmware, then search again.',
-                style: LcText.body.copyWith(color: Lc.ash)),
-          const SizedBox(height: Lc.s5),
-          if (!_scanning) OutlinedButton(onPressed: _start, child: const Text('Search again')),
         ],
       ),
     );
   }
 
   Widget _row(_Found f, bool added) {
+    final p = Lc.of(context);
     final busy = _adding == f.device.deviceId;
     final rssi = f.device.rssi ?? -100;
     final signal = rssi > -60 ? 'Strong signal' : rssi > -80 ? 'Good signal' : 'Weak signal';
     final tooNew = (f.adv?.proto ?? 1) > kProtoVersion;
+    final disabled = added || busy || _adding != null || tooNew;
+
     return Padding(
       padding: const EdgeInsets.only(bottom: Lc.s3),
-      child: Material(
-        color: Lc.twilight,
-        borderRadius: BorderRadius.circular(Lc.rPanel),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(Lc.rPanel),
-          onTap: added || busy || _adding != null || tooNew ? null : () => _add(f),
-          child: Padding(
-            padding: const EdgeInsets.all(Lc.s3),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 40,
-                  height: 56,
-                  child: ArchWindow(
-                    color: Color(0xFF000000 | (f.adv?.rgb ?? 0x3A3656)),
-                    on: f.adv?.on ?? false,
-                    brightness: f.adv?.bright ?? 100,
-                    glow: 0.3,
-                  ),
-                ),
-                const SizedBox(width: Lc.s4),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(f.name, style: LcText.bodyStrong),
-                      Text(tooNew ? 'Needs a newer app' : signal, style: LcText.small),
-                    ],
-                  ),
-                ),
-                if (busy)
-                  const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-                else if (added)
-                  Text('Added', style: LcText.small)
-                else
-                  const Icon(Icons.chevron_right, color: Lc.ash),
-              ],
+      child: GlassCard(
+        padding: const EdgeInsets.all(Lc.s3),
+        onTap: disabled ? null : () => _add(f),
+        child: Row(
+          children: [
+            LightOrb(
+              color: Color(0xFF000000 | (f.adv?.rgb ?? 0x8B7CFF)),
+              on: f.adv?.on ?? false,
+              brightness: f.adv?.bright ?? 100,
+              glow: 0.45,
+              size: 44,
             ),
-          ),
+            const SizedBox(width: Lc.s4),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(f.name, style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
+                  Text(tooNew ? 'Needs a newer app' : signal, style: LcText.small.copyWith(color: p.textSecondary)),
+                ],
+              ),
+            ),
+            if (busy)
+              const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+            else if (added)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: Lc.s3, vertical: Lc.s1),
+                decoration: BoxDecoration(color: p.surfaceHigh, borderRadius: BorderRadius.circular(Lc.rPill)),
+                child: Text('Added', style: LcText.small.copyWith(color: p.textSecondary)),
+              )
+            else
+              Icon(Icons.chevron_right_rounded, color: p.textSecondary),
+          ],
         ),
       ),
     );
   }
+}
+
+class _RadarPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  final bool scanning;
+
+  const _RadarPainter({required this.progress, required this.color, required this.scanning});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final maxR = math.min(size.width, size.height) * 0.48;
+    for (var i = 0; i < 3; i++) {
+      final t = scanning ? (progress + i / 3) % 1.0 : 0.3 + i * 0.25;
+      final r = 26 + (maxR - 26) * t;
+      final alpha = scanning ? (1.0 - t) * 0.35 : 0.12;
+      canvas.drawCircle(
+        center,
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = color.withValues(alpha: alpha),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RadarPainter o) => o.progress != progress || o.color != color || o.scanning != scanning;
 }

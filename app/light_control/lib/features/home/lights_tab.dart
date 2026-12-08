@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:universal_ble/universal_ble.dart';
 
@@ -8,14 +9,15 @@ import '../../data/store.dart';
 import '../../models/home_models.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
-import '../../widgets/arch_window.dart';
 import '../../widgets/common.dart';
-import '../groups/group_panel.dart';
+import '../../widgets/glass_card.dart';
+import '../../widgets/light_orb.dart';
 import '../groups/group_editor.dart';
+import '../groups/group_panel.dart';
 import '../light/light_screen.dart';
 import '../scan/scan_screen.dart';
 
-/// The room: every light as a glowing window, filtered by group.
+/// The room: every light as a luminous orb card, filtered by room/group.
 class LightsTab extends StatefulWidget {
   const LightsTab({super.key});
 
@@ -28,8 +30,22 @@ class _LightsTabState extends State<LightsTab> {
 
   void _openScan() => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ScanScreen()));
 
+  String _greeting() {
+    final h = DateTime.now().hour;
+    if (h < 12) return 'Good morning';
+    if (h < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  Future<void> _toggleAll(bool on) async {
+    final scope = AppScope.of(context);
+    final macs = scope.store.lights.map((l) => l.mac).where((m) => m.isNotEmpty);
+    await scope.lights.sendTo(macs, (_) => Protocol.setPower(on));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final scope = AppScope.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([scope.store, scope.lights]),
@@ -38,44 +54,84 @@ class _LightsTabState extends State<LightsTab> {
         final group = store.groups.where((g) => g.id == _group).firstOrNull;
         final lights = group == null ? store.lights : scope.lights.membersOf(group);
         final lit = store.lights.where((l) => scope.lights.maybe(l.id)?.state?.on == true).length;
+        final anyOnline = store.lights.any((l) => scope.lights.maybe(l.id)?.isOnline == true);
+
         return CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(Lc.s5, Lc.s5, Lc.s4, Lc.s2),
+              padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s5, Lc.s4, Lc.s2),
               sliver: SliverToBoxAdapter(
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Lights', style: LcText.title),
+                          Text(_greeting(), style: LcText.title.copyWith(color: p.textPrimary)),
                           const SizedBox(height: Lc.s1),
                           Text(
-                            store.lights.isEmpty ? 'No lights yet' : '$lit of ${store.lights.length} on',
-                            style: LcText.small,
+                            store.lights.isEmpty ? 'No lights added yet' : '$lit of ${store.lights.length} lights on',
+                            style: LcText.small.copyWith(color: p.textSecondary),
                           ),
                         ],
                       ),
                     ),
-                    IconButton.filledTonal(
-                      tooltip: 'Add a light',
-                      style: IconButton.styleFrom(backgroundColor: Lc.haze, foregroundColor: Lc.moon, minimumSize: const Size(52, 52)),
-                      onPressed: _openScan,
-                      icon: const Icon(Icons.add),
+                    if (anyOnline) ...[
+                      TactilePress(
+                        onTap: () => _toggleAll(lit == 0),
+                        child: Container(
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: Lc.s3),
+                          decoration: BoxDecoration(
+                            color: lit > 0 ? p.surfaceHigh : p.surface,
+                            borderRadius: BorderRadius.circular(Lc.rPill),
+                            border: Border.all(color: p.border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.power_settings_new_rounded, size: 18, color: lit > 0 ? p.brand : p.textSecondary),
+                              const SizedBox(width: Lc.s1),
+                              Text(lit > 0 ? 'All off' : 'All on', style: LcText.small.copyWith(color: p.textPrimary)),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: Lc.s2),
+                    ],
+                    TactilePress(
+                      onTap: _openScan,
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: p.brand,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.add_rounded, color: Colors.white),
+                      ),
                     ),
                   ],
                 ),
               ),
             ),
             if (store.lights.isNotEmpty) SliverToBoxAdapter(child: _groupChips(store)),
+            if (store.scenes.isNotEmpty && group == null)
+              SliverToBoxAdapter(child: _QuickScenes(scenes: store.scenes)),
             const SliverToBoxAdapter(child: _BluetoothNotice()),
-            if (group != null)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s2, Lc.s4, 0),
-                sliver: SliverToBoxAdapter(child: GroupPanel(group: group)),
+            SliverToBoxAdapter(
+              child: AnimatedSize(
+                duration: Lc.settle,
+                curve: Lc.curve,
+                child: group == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s2, Lc.s4, Lc.s2),
+                        child: GroupPanel(group: group),
+                      ),
               ),
+            ),
             if (store.lights.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
@@ -93,13 +149,13 @@ class _LightsTabState extends State<LightsTab> {
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s4, Lc.s4, Lc.s6),
+                padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s3, Lc.s4, 112),
                 sliver: SliverGrid.builder(
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 220,
-                    mainAxisSpacing: Lc.s5,
-                    crossAxisSpacing: Lc.s4,
-                    childAspectRatio: 0.62,
+                    mainAxisSpacing: Lc.s3,
+                    crossAxisSpacing: Lc.s3,
+                    childAspectRatio: 0.78,
                   ),
                   itemCount: lights.length,
                   itemBuilder: (context, i) => LightTile(light: lights[i]),
@@ -112,6 +168,7 @@ class _LightsTabState extends State<LightsTab> {
   }
 
   Widget _groupChips(AppStore store) {
+    final p = Lc.of(context);
     final groups = store.groups;
     Widget chip(String label, bool selected, VoidCallback onTap, {VoidCallback? onLong}) => Padding(
           padding: const EdgeInsets.only(right: Lc.s2),
@@ -122,17 +179,21 @@ class _LightsTabState extends State<LightsTab> {
               selected: selected,
               onSelected: (_) => onTap(),
               showCheckmark: false,
-              labelStyle: LcText.body.copyWith(color: selected ? Lc.dusk : Lc.moon),
-              selectedColor: Lc.moon,
-              backgroundColor: Lc.twilight,
-              side: BorderSide.none,
+              labelStyle: LcText.body.copyWith(
+                fontSize: 14,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                color: selected ? Colors.white : p.textPrimary,
+              ),
+              selectedColor: p.brand,
+              backgroundColor: p.surface,
+              side: BorderSide(color: selected ? p.brand : p.border),
               shape: const StadiumBorder(),
               padding: const EdgeInsets.symmetric(horizontal: Lc.s3, vertical: Lc.s2),
             ),
           ),
         );
     return SizedBox(
-      height: 56,
+      height: 54,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: Lc.s4, vertical: Lc.s1),
@@ -143,10 +204,10 @@ class _LightsTabState extends State<LightsTab> {
                 onLong: () => showGroupEditor(context, group: g)),
           ActionChip(
             label: const Text('New group'),
-            avatar: const Icon(Icons.add, size: 18, color: Lc.ash),
-            labelStyle: LcText.body.copyWith(color: Lc.ash),
-            backgroundColor: Lc.dusk,
-            side: const BorderSide(color: Lc.line),
+            avatar: Icon(Icons.add_rounded, size: 18, color: p.textSecondary),
+            labelStyle: LcText.body.copyWith(fontSize: 14, color: p.textSecondary),
+            backgroundColor: Colors.transparent,
+            side: BorderSide(color: p.border),
             shape: const StadiumBorder(),
             onPressed: () async {
               final g = await showGroupEditor(context);
@@ -159,12 +220,63 @@ class _LightsTabState extends State<LightsTab> {
   }
 }
 
+class _QuickScenes extends StatelessWidget {
+  final List<Scene> scenes;
+  const _QuickScenes({required this.scenes});
+
+  Future<void> _apply(BuildContext context, Scene scene) async {
+    final scope = AppScope.of(context);
+    final byMac = {for (final e in scene.entries) e.mac: e};
+    final reached = await scope.lights.sendTo(byMac.keys, (mac) {
+      final e = byMac[mac]!;
+      return Protocol.setLook(r: e.r, g: e.g, b: e.b, channels: e.channels, bright: e.bright, on: e.on);
+    });
+    if (!context.mounted) return;
+    final missed = scene.entries.length - reached.length;
+    toast(context, missed == 0 ? '${scene.name} applied' : '${scene.name} applied · $missed out of reach');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Lc.of(context);
+    return SizedBox(
+      height: 56,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s1, Lc.s4, Lc.s2),
+        itemCount: scenes.length,
+        separatorBuilder: (_, _) => const SizedBox(width: Lc.s2),
+        itemBuilder: (context, i) {
+          final s = scenes[i];
+          final first = s.entries.firstOrNull;
+          return GlassCard(
+            radius: Lc.rPill,
+            padding: const EdgeInsets.symmetric(horizontal: Lc.s3, vertical: Lc.s2),
+            onTap: () => _apply(context, s),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (first != null) ...[
+                  LightOrb(color: first.shownColor, on: first.on, brightness: first.bright, glow: 0.4, size: 18),
+                  const SizedBox(width: Lc.s2),
+                ],
+                Text(s.name, style: LcText.small.copyWith(color: p.textPrimary, fontWeight: FontWeight.w700)),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Bluetooth off or not allowed: say so, with the fix.
 class _BluetoothNotice extends StatelessWidget {
   const _BluetoothNotice();
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     return StreamBuilder<AvailabilityState>(
       stream: UniversalBle.availabilityStream,
       builder: (context, snap) {
@@ -178,11 +290,12 @@ class _BluetoothNotice extends StatelessWidget {
         };
         return Padding(
           padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s2, Lc.s4, 0),
-          child: Panel(
+          child: GlassCard(
+            tint: p.danger.withValues(alpha: 0.12),
             child: Row(children: [
-              const Icon(Icons.bluetooth_disabled, color: Lc.ember),
+              Icon(Icons.bluetooth_disabled_rounded, color: p.danger),
               const SizedBox(width: Lc.s3),
-              Expanded(child: Text(msg, style: LcText.body)),
+              Expanded(child: Text(msg, style: LcText.body.copyWith(color: p.textPrimary))),
             ]),
           ),
         );
@@ -191,13 +304,58 @@ class _BluetoothNotice extends StatelessWidget {
   }
 }
 
-/// One light: its window, name, state, and a power button below for the thumb.
+/// One light: frosted glass card with luminous Hero Orb, name, state, and power button.
 class LightTile extends StatelessWidget {
   final KnownLight light;
   const LightTile({super.key, required this.light});
 
+  void _quickMenu(BuildContext context, LightConnection conn, bool on) {
+    final p = Lc.of(context);
+    showModalBottomSheet(
+      context: context,
+      builder: (c) => Padding(
+        padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s5),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(light.name, style: LcText.title.copyWith(color: p.textPrimary)),
+            const SizedBox(height: Lc.s3),
+            if (conn.isOnline) ...[
+              ListTile(
+                leading: const Icon(Icons.power_settings_new_rounded),
+                title: Text(on ? 'Turn off' : 'Turn on'),
+                onTap: () {
+                  Navigator.pop(c);
+                  conn.send(Protocol.setPower(!on)).catchError((_) {});
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.flare_rounded),
+                title: const Text('Blink to identify'),
+                onTap: () {
+                  Navigator.pop(c);
+                  conn.send(Protocol.identify()).catchError((_) {});
+                },
+              ),
+            ],
+            ListTile(
+              leading: const Icon(Icons.tune_rounded),
+              title: const Text('Open light controls'),
+              onTap: () {
+                Navigator.pop(c);
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => LightScreen(lightId: light.id)));
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final conn = AppScope.of(context).lights.of(light.id);
     return ListenableBuilder(
       listenable: conn,
@@ -209,42 +367,67 @@ class LightTile extends StatelessWidget {
         final sub = !online
             ? statusText(conn.status)
             : on
-                ? '${s!.brightNow}%${s.waveActive ? ' wave' : ''}'
+                ? '${s!.brightNow}%${s.waveActive ? ' · Wave' : ''}'
                 : 'Off';
+
         return Semantics(
           button: true,
           label: '${light.name}, $sub',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LightScreen(lightId: light.id))),
-                  child: ArchWindow(
-                    color: color,
-                    on: on,
-                    brightness: s?.brightNow ?? 100,
-                    glow: 0.6,
-                    child: online ? null : const Center(child: Icon(Icons.link_off, color: Lc.ash)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: Lc.s3),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(light.name, style: LcText.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        Text(sub, style: LcText.small, maxLines: 1),
-                      ],
+          child: GlassCard(
+            padding: const EdgeInsets.all(Lc.s3),
+            tint: on ? color.withValues(alpha: p.isDark ? 0.10 : 0.14) : p.surface,
+            border: Border.all(
+              color: on ? color.withValues(alpha: 0.30) : p.border,
+              width: 1,
+            ),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LightScreen(lightId: light.id))),
+            onLongPress: () => _quickMenu(context, conn, on),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Center(
+                    child: LightOrb(
+                      heroTag: 'orb-${light.id}',
+                      color: color,
+                      on: on,
+                      brightness: s?.brightNow ?? 100,
+                      glow: 0.72,
+                      size: 86,
+                      child: online
+                          ? null
+                          : Center(child: Icon(Icons.link_off_rounded, color: p.textSecondary, size: 22)),
                     ),
                   ),
-                  _PowerButton(conn: conn, on: on),
-                ],
-              ),
-            ],
+                ),
+                const SizedBox(height: Lc.s2),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            light.name,
+                            style: LcText.bodyStrong.copyWith(color: p.textPrimary),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            sub,
+                            style: LcText.small.copyWith(color: on ? p.textPrimary.withValues(alpha: 0.75) : p.textSecondary),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: Lc.s1),
+                    _PowerButton(conn: conn, on: on, accent: color),
+                  ],
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -255,20 +438,23 @@ class LightTile extends StatelessWidget {
 class _PowerButton extends StatelessWidget {
   final LightConnection conn;
   final bool on;
-  const _PowerButton({required this.conn, required this.on});
+  final Color accent;
+  const _PowerButton({required this.conn, required this.on, required this.accent});
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final online = conn.isOnline;
     return IconButton(
       tooltip: online ? (on ? 'Turn off' : 'Turn on') : 'Connect',
       style: IconButton.styleFrom(
-        backgroundColor: on ? Lc.moon : Lc.haze,
-        foregroundColor: on ? Lc.dusk : Lc.moon,
-        minimumSize: const Size(Lc.touch, Lc.touch),
+        backgroundColor: on ? p.textPrimary : p.surfaceHigh,
+        foregroundColor: on ? p.bg : p.textPrimary,
+        minimumSize: const Size(44, 44),
       ),
-      icon: Icon(online ? Icons.power_settings_new : Icons.refresh),
+      icon: Icon(online ? Icons.power_settings_new_rounded : Icons.refresh_rounded, size: 20),
       onPressed: () async {
+        HapticFeedback.lightImpact();
         try {
           if (!online) {
             await AppScope.of(context).lights.retryNow(conn.id);

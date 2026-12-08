@@ -60,6 +60,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final clock = widget.conn.info?.clockSet ?? true;
     return ListView(
       padding: const EdgeInsets.all(Lc.s4),
@@ -67,7 +68,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
         if (!clock)
           Padding(
             padding: const EdgeInsets.only(bottom: Lc.s4),
-            child: Text('The light\'s clock is not set yet. It is set each time the app connects.', style: LcText.small),
+            child: Text('The light\'s clock is not set yet. It is set each time the app connects.', style: LcText.small.copyWith(color: p.textSecondary)),
           ),
         Panel(
           title: 'Every day',
@@ -80,12 +81,12 @@ class _ScheduleTabState extends State<ScheduleTab> {
             ),
             const SizedBox(height: Lc.s3),
             Row(children: [
-              Expanded(child: Text('On at', style: LcText.body.copyWith(color: Lc.ash))),
+              Expanded(child: Text('On at', style: LcText.body.copyWith(color: p.textSecondary))),
               _timeButton('On at', sched.onAt, (m) => setState(() => _sched = sched.copyWith(onAt: m))),
             ]),
             const SizedBox(height: Lc.s2),
             Row(children: [
-              Expanded(child: Text('Off at', style: LcText.body.copyWith(color: Lc.ash))),
+              Expanded(child: Text('Off at', style: LcText.body.copyWith(color: p.textSecondary))),
               _timeButton('Off at', sched.offAt, (m) => setState(() => _sched = sched.copyWith(offAt: m))),
             ]),
           ]),
@@ -101,7 +102,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
                   Container(
                     width: 22,
                     height: 22,
-                    decoration: BoxDecoration(color: presets[i].shownColor, shape: BoxShape.circle, border: Border.all(color: Lc.line)),
+                    decoration: BoxDecoration(color: presets[i].shownColor, shape: BoxShape.circle, border: Border.all(color: p.border)),
                   ),
                   const SizedBox(width: Lc.s3),
                   Expanded(child: Text('Preset ${i + 1}', style: LcText.body)),
@@ -118,7 +119,7 @@ class _ScheduleTabState extends State<ScheduleTab> {
           ]),
         ),
         const SizedBox(height: Lc.s3),
-        Text('If an off time and a preset fall on the same minute, the light turns off.', style: LcText.small),
+        Text('If an off time and a preset fall on the same minute, the light turns off.', style: LcText.small.copyWith(color: p.textSecondary)),
         const SizedBox(height: Lc.s5),
         FilledButton(
           onPressed: _dirty && !_saving ? _save : null,

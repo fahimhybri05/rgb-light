@@ -7,12 +7,13 @@ import '../../widgets/common.dart';
 import '../transfer/transfer_screen.dart';
 import '../widget/home_widget_bridge.dart';
 
-/// Everything that is not a light: backups, the home-screen widget, help.
+/// Settings: appearance, backups, home-screen widget, help.
 class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final scope = AppScope.of(context);
     return ListenableBuilder(
       listenable: scope.store,
@@ -23,18 +24,67 @@ class MoreScreen extends StatelessWidget {
             ? 'Not set'
             : store.groups.where((g) => g.id == target).firstOrNull?.name ?? store.lightByMac(target)?.name ?? 'Not set';
         return ListView(
-          padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s5, Lc.s4, Lc.s6),
+          padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s5, Lc.s4, 108),
           children: [
-            const Padding(
-              padding: EdgeInsets.only(left: Lc.s2, bottom: Lc.s4),
-              child: Text('More', style: LcText.title),
+            Padding(
+              padding: const EdgeInsets.only(left: Lc.s1, bottom: Lc.s4),
+              child: Text('Settings', style: LcText.title.copyWith(color: p.textPrimary)),
             ),
+            Panel(
+              title: 'Appearance',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Theme', style: LcText.small.copyWith(color: p.textSecondary)),
+                  const SizedBox(height: Lc.s2),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: p.surfaceHigh,
+                      borderRadius: BorderRadius.circular(Lc.rPill),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Row(
+                      children: [
+                        for (final (mode, label) in [
+                          ('dark', 'Dark'),
+                          ('light', 'Light'),
+                          ('system', 'System'),
+                        ])
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () => store.setThemeMode(mode),
+                              child: AnimatedContainer(
+                                duration: Lc.quick,
+                                padding: const EdgeInsets.symmetric(vertical: Lc.s2),
+                                decoration: BoxDecoration(
+                                  color: store.themeMode == mode ? p.brand : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(Lc.rPill),
+                                ),
+                                child: Text(
+                                  label,
+                                  textAlign: TextAlign.center,
+                                  style: LcText.small.copyWith(
+                                    fontWeight: store.themeMode == mode ? FontWeight.w700 : FontWeight.w400,
+                                    color: store.themeMode == mode ? Colors.white : p.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: Lc.s4),
             Panel(
               title: 'Back up and move',
               child: Column(children: [
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.ios_share),
+                  leading: const Icon(Icons.ios_share_rounded),
                   title: const Text('Export settings'),
                   subtitle: const Text('Lights, their presets, schedules and waves, groups and scenes, in one file'),
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExportScreen())),
@@ -63,18 +113,18 @@ class MoreScreen extends StatelessWidget {
             Panel(
               title: 'Help',
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text('Pairing PIN', style: LcText.bodyStrong),
-                Text('A new light uses 123456. Change it on the light\'s Device page.', style: LcText.small),
+                Text('Pairing PIN', style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
+                Text('A new light uses 123456. Change it on the light\'s Device page.', style: LcText.small.copyWith(color: p.textSecondary)),
                 const SizedBox(height: Lc.s3),
-                Text('Forgot the PIN', style: LcText.bodyStrong),
+                Text('Forgot the PIN', style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
                 Text('Hold the BOOT button on the light for 8 seconds while it runs. Its small LED blinks, '
                     'then it restarts with factory settings and PIN 123456.',
-                    style: LcText.small),
+                    style: LcText.small.copyWith(color: p.textSecondary)),
                 const SizedBox(height: Lc.s3),
-                Text('A light stays out of reach', style: LcText.bodyStrong),
+                Text('A light stays out of reach', style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
                 Text('Move closer, check its power, and turn Bluetooth off and on. '
                     'A light serves up to 3 phones at once.',
-                    style: LcText.small),
+                    style: LcText.small.copyWith(color: p.textSecondary)),
               ]),
             ),
             const SizedBox(height: Lc.s4),

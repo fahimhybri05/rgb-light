@@ -38,11 +38,12 @@ class _GroupPanelState extends State<GroupPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     return Panel(
       title: widget.group.name,
       trailing: IconButton(
         tooltip: 'Edit group',
-        icon: const Icon(Icons.edit_outlined, color: Lc.ash),
+        icon: Icon(Icons.edit_outlined, color: p.textSecondary),
         onPressed: () => showGroupEditor(context, group: widget.group),
       ),
       child: Column(
@@ -61,12 +62,12 @@ class _GroupPanelState extends State<GroupPanel> {
           LcSlider(
             label: 'Brightness',
             value: _bright ?? 80,
-            colors: const [Lc.haze, Lc.lamp],
+            colors: [p.surfaceHigh, p.brand],
             onChanged: (v) => setState(() => _bright = v),
             onChangeEnd: (v) => _all((_) => Protocol.setBrightness(v.round())),
           ),
           const SizedBox(height: Lc.s4),
-          Text('Color', style: LcText.small),
+          Text('Color', style: LcText.small.copyWith(color: p.textSecondary)),
           const SizedBox(height: Lc.s2),
           Wrap(
             spacing: Lc.s2,
@@ -82,14 +83,18 @@ class _GroupPanelState extends State<GroupPanel> {
                     child: Container(
                       width: 40,
                       height: 40,
-                      decoration: BoxDecoration(color: Color(0xFF000000 | c), shape: BoxShape.circle, border: Border.all(color: Lc.line)),
+                      decoration: BoxDecoration(
+                        color: Color(0xFF000000 | c),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: p.border),
+                      ),
                     ),
                   ),
                 ),
             ],
           ),
           const SizedBox(height: Lc.s4),
-          Text("Each light's own presets", style: LcText.small),
+          Text("Each light's own presets", style: LcText.small.copyWith(color: p.textSecondary)),
           const SizedBox(height: Lc.s2),
           Row(children: [
             for (var n = 1; n <= 4; n++) ...[
@@ -105,7 +110,7 @@ class _GroupPanelState extends State<GroupPanel> {
           ]),
           if (_missed.isNotEmpty) ...[
             const SizedBox(height: Lc.s3),
-            Text('Not reached: ${_missed.join(', ')}', style: LcText.small.copyWith(color: Lc.ember)),
+            Text('Not reached: ${_missed.join(', ')}', style: LcText.small.copyWith(color: p.danger)),
           ],
         ],
       ),

@@ -21,9 +21,9 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
   - device info
   - copy settings to other lights
   - factory reset, forget
-- Export and import settings as a JSON file
-- Firmware update over Bluetooth, with the firmware image bundled in the app or picked from a file
-- Android home-screen widget: on, off and presets for a chosen light or group
+- **Settings & Backup:** Dark/Light/System theme, export and import settings as a JSON file
+- **Firmware update** over Bluetooth, with the firmware image bundled in the app or picked from a file
+- **Android home-screen widget:** on, off and presets for a chosen light or group
 
 ## Requirements
 
@@ -37,7 +37,7 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
 cd app/light_control
 flutter pub get
 flutter analyze          # no issues expected
-flutter test             # 32 tests
+flutter test             # 37 tests
 flutter run              # on a USB-connected phone
 flutter build apk --release
 ```
@@ -66,7 +66,8 @@ lib/
     protocol.dart           UUIDs, every JSON shape, command builders, parsers
     link.dart               LightLink interface + universal_ble implementation
     light_connection.dart   one light: connect, pair, notifications, command queue
-    connection_manager.dart all lights: reconnect with backoff, group fan-out
+    connection_manager.dart all lights: auto-connect, reconnect with backoff, group fan-out
+    presence.dart           scanner that spots known lights nearby and Bluetooth on/off
     ota_service.dart        firmware update over BLE
   core/wave_curve.dart      the daylight curve, identical to the firmware's
   data/
@@ -74,19 +75,22 @@ lib/
     transfer.dart           export/import file format, merge/replace
   models/                   LightState, LightConfig (+Preset, Schedule, WaveConfig), DeviceInfo,
                             KnownLight, LightGroup, Scene
-  theme/                    design tokens and ThemeData (see design.md)
-  widgets/                  ArchWindow, LcSlider, WaveChart, Panel and small helpers
+  theme/                    "Afterglow" dark/light tokens and ThemeData (see design.md)
+  widgets/                  LightOrb, GlassCard, AmbientBleed, FloatingNavPill, LcSlider, WaveChart, Panel
   features/
-    home/                   tabs scaffold, lights grid, light tile
-    scan/                   find and pair a light
-    light/                  light detail: color, mix, presets, schedule, wave, device
+    onboarding/             3-step first-run intro and Bluetooth primer
+    home/                   floating nav pill scaffold, greeting, lights grid, light tile
+    scan/                   3-step radar scan, guided pair, name & group assignment
+    light/                  light detail: hue ring + Hero orb, color, mix, presets, routines, device
     groups/                 group editor, group control panel
     scenes/                 scenes list, save and apply
+    routines/               cross-light schedules and daylight waves overview
     transfer/               export and import screens
     ota/                    firmware update screen
-    settings/               "More" tab
+    settings/               Settings tab (theme, backup, widget, help)
     widget/                 home-screen widget bridge and background callback
-test/                       protocol, connection, manager, transfer, store tests
+test/                       protocol, connection/manager/auto-connect, transfer/store tests
+web/                        Flutter web shell; on web the app keeps its data in memory only (not saved)
 android/app/src/main/       manifest (BLE permissions, widget), LightWidgetProvider.kt, widget layout
 ios/Runner/Info.plist       Bluetooth usage text, bluetooth-central background mode
 ```
@@ -103,6 +107,7 @@ ios/Runner/Info.plist       Bluetooth usage text, bluetooth-central background m
 | `home_widget` | Android home-screen widget | BSD-3 |
 | `wakelock_plus` | Keep the screen on during OTA | BSD-3 |
 | `battery_plus` | Block OTA under 30 % battery | BSD-3 |
+| `permission_handler` | Runtime Bluetooth permissions | MIT |
 | `material_ui` | Material widgets (Flutter 3.47+ moved them out of the SDK) | BSD-3 |
 
 ### Changes from the plan
