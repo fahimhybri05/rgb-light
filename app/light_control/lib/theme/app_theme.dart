@@ -97,6 +97,9 @@ ThemeData buildTheme([Brightness brightness = Brightness.dark, bool use24h = tru
       titleTextStyle: LcText.heading.copyWith(color: p.textPrimary),
       contentTextStyle: LcText.body.copyWith(color: p.textPrimary),
     ),
+    // Solid colors: the default picker uses surfaceContainerHigh, which is
+    // see-through in the dark palette, so the screen behind showed through.
+    timePickerTheme: _timePicker(p),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: p.surfaceSolid,
       surfaceTintColor: Colors.transparent,
@@ -149,5 +152,43 @@ ThemeData buildTheme([Brightness brightness = Brightness.dark, bool use24h = tru
       minVerticalPadding: 12,
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: p.brand, linearTrackColor: p.surfaceHigh),
+  );
+}
+
+TimePickerThemeData _timePicker(LcPalette p) {
+  // an opaque step above the dialog, for the dial and the number boxes
+  final well = p.isDark ? const Color(0xFF222036) : const Color(0xFFECEAF6);
+  Color sel(Color on, Color off) =>
+      WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? on : off);
+  final r = BorderRadius.circular(Lc.rControl);
+  return TimePickerThemeData(
+    backgroundColor: p.surfaceSolid,
+    elevation: 0,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(Lc.rPanel),
+      side: BorderSide(color: p.border),
+    ),
+    helpTextStyle: LcText.small.copyWith(color: p.textSecondary),
+    hourMinuteShape: RoundedRectangleBorder(borderRadius: r),
+    hourMinuteColor: sel(p.brand.withValues(alpha: p.isDark ? 0.28 : 0.16), well),
+    hourMinuteTextColor: sel(p.isDark ? Colors.white : p.brand, p.textPrimary),
+    dialBackgroundColor: well,
+    dialHandColor: p.brand,
+    dialTextColor: sel(Colors.white, p.textPrimary),
+    dayPeriodShape: RoundedRectangleBorder(borderRadius: r),
+    dayPeriodBorderSide: BorderSide(color: p.border),
+    dayPeriodColor: p.brand.withValues(alpha: p.isDark ? 0.28 : 0.16),
+    dayPeriodTextColor: sel(p.isDark ? Colors.white : p.brand, p.textSecondary),
+    entryModeIconColor: p.textSecondary,
+    cancelButtonStyle: TextButton.styleFrom(foregroundColor: p.textSecondary, textStyle: LcText.bodyStrong),
+    confirmButtonStyle: TextButton.styleFrom(foregroundColor: p.brand, textStyle: LcText.bodyStrong),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: well,
+      contentPadding: EdgeInsets.zero,
+      border: OutlineInputBorder(borderRadius: r, borderSide: BorderSide.none),
+      enabledBorder: OutlineInputBorder(borderRadius: r, borderSide: BorderSide.none),
+      focusedBorder: OutlineInputBorder(borderRadius: r, borderSide: BorderSide(color: p.brand, width: 2)),
+    ),
   );
 }
