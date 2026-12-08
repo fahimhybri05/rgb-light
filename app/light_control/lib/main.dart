@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_scope.dart';
 import 'ble/connection_manager.dart';
 import 'ble/presence.dart';
+import 'core/time_format.dart';
 import 'data/store.dart';
 import 'features/home/home_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
@@ -79,12 +80,19 @@ class _LightControlAppState extends State<LightControlApp> with WidgetsBindingOb
         listenable: widget.store,
         builder: (context, _) {
           final mode = _resolveThemeMode(widget.store.themeMode);
+          final use24h = widget.store.timeFormat != '12h';
+          appUse24h = use24h; // every hhmm()/hhmmss() follows it
           return MaterialApp(
             title: 'Light Control',
             debugShowCheckedModeBanner: false,
-            theme: buildTheme(Brightness.light),
-            darkTheme: buildTheme(Brightness.dark),
+            theme: buildTheme(Brightness.light, use24h),
+            darkTheme: buildTheme(Brightness.dark, use24h),
             themeMode: mode,
+            // the system time picker follows the app's clock format too
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: use24h),
+              child: child!,
+            ),
             home: (widget.store.onboardingDone || widget.store.lights.isNotEmpty)
                 ? const HomeScreen()
                 : const OnboardingScreen(),

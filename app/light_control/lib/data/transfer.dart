@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../core/wave_templates.dart';
 import '../models/home_models.dart';
 import '../models/light_config.dart';
 import 'store.dart';
@@ -10,7 +11,8 @@ import 'store.dart';
 /// {"format":"light-control","version":1,"exported":"2026-12-07T21:00:00.000Z",
 ///  "lights":[{"mac":"a0:b1:...","name":"Desk","config":{...}}],
 ///  "groups":[{"id":"...","name":"Bedroom","members":["a0:b1:..."]}],
-///  "scenes":[{"id":"...","name":"Evening","entries":[{"mac":"...","on":1,"r":255,...}]}]}
+///  "scenes":[{"id":"...","name":"Evening","entries":[{"mac":"...","on":1,"r":255,...}]}],
+///  "waveTemplates":[{"id":"...","name":"My evening","wave":{...}}]}
 /// ```
 /// Lights are keyed by MAC: the platform device ID differs between phones.
 class ExportFile {
@@ -21,9 +23,16 @@ class ExportFile {
   final List<ExportedLight> lights;
   final List<LightGroup> groups;
   final List<Scene> scenes;
+  final List<WaveTemplate> templates; // the user's wave templates
   final DateTime? exported;
 
-  const ExportFile({required this.lights, this.groups = const [], this.scenes = const [], this.exported});
+  const ExportFile({
+    required this.lights,
+    this.groups = const [],
+    this.scenes = const [],
+    this.templates = const [],
+    this.exported,
+  });
 
   /// Everything in the store, or only [onlyMacs] (with the groups and scene
   /// entries that refer to them).
@@ -43,6 +52,7 @@ class ExportFile {
           if (onlyMacs == null || sc.entries.any((e) => keep(e.mac)))
             sc.copyWith(entries: sc.entries.where((e) => keep(e.mac)).toList()),
       ],
+      templates: s.waveTemplates,
       exported: DateTime.now().toUtc(),
     );
   }
@@ -54,6 +64,7 @@ class ExportFile {
         'lights': lights.map((l) => l.toJson()).toList(),
         'groups': groups.map((g) => g.toJson()).toList(),
         'scenes': scenes.map((s) => s.toJson()).toList(),
+        if (templates.isNotEmpty) 'waveTemplates': templates.map((t) => t.toJson()).toList(),
       });
 
   /// Parse and check a file. Throws [FormatException] with a message for the user.
@@ -79,6 +90,7 @@ class ExportFile {
         lights: list('lights').map(ExportedLight.fromJson).toList(),
         groups: list('groups').map(LightGroup.fromJson).toList(),
         scenes: list('scenes').map(Scene.fromJson).toList(),
+        templates: list('waveTemplates').map(WaveTemplate.fromJson).where((t) => t.id.isNotEmpty).toList(),
         exported: DateTime.tryParse('${m['exported']}'),
       );
     } catch (_) {
@@ -111,8 +123,8 @@ enum ImportMode { merge, replace }
 /// - Lights not known yet are added with the MAC as their device ID. They
 ///   connect directly on Android, where the device ID is the MAC. On iOS they
 ///   connect once the light is added from a scan (the store matches by MAC).
-/// - Groups and scenes: merge keeps existing ones and adds or replaces by id;
-///   replace drops everything first.
+/// - Groups, scenes and wave templates: merge keeps existing ones and adds or
+///   replaces by id; replace drops everything first.
 void applyImport(AppStore store, ExportFile f, ImportMode mode) {
   final now = DateTime.now().millisecondsSinceEpoch;
   final lights = mode == ImportMode.replace ? <KnownLight>[] : [...store.lights];
@@ -147,5 +159,6 @@ void applyImport(AppStore store, ExportFile f, ImportMode mode) {
     lights: lights,
     groups: mergeById(store.groups, f.groups, (g) => g.id),
     scenes: mergeById(store.scenes, f.scenes, (s) => s.id),
+    waveTemplates: mergeById(store.waveTemplates, f.templates, (t) => t.id),
   );
 }

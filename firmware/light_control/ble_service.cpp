@@ -8,15 +8,17 @@
 #include <ArduinoJson.h>
 
 static NimBLEServer* server;
-static NimBLECharacteristic *chState, *chCommand, *chConfig, *chInfo, *chOtaCtrl, *chOtaData;
+static NimBLECharacteristic *chState, *chCommand, *chConfig, *chInfo, *chOtaCtrl, *chOtaData, *chWave[WAVE_SLOTS];
 
 // Commands are written by the BLE host task; loop() runs them, so the light's
 // state is only ever changed from one task.
 struct Cmd {
   uint16_t conn;
+  uint8_t  kind;                       // CMD_JSON, or CMD_WAVE0 + wave slot
   uint16_t len;
   char data[512];
 };
+enum : uint8_t { CMD_JSON, CMD_WAVE0 };   // CMD_WAVE0..CMD_WAVE0+2: wave slots 0-2
 static QueueHandle_t cmdQueue;
 
 static volatile bool stateFlag = false, waveFlag = false, nameFlag = false;
@@ -40,7 +42,9 @@ void bleDeleteAllBonds() { NimBLEDevice::deleteAllBonds(); }
 static void updateAdvertising() {
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   char h[7];
-  effHex(h, st.r, st.g, st.b, st.chOn);
+  uint8_t r, g, b;
+  currentColor(r, g, b);               // the wave's color when it sets one
+  effHex(h, r, g, b, st.chOn);
   uint32_t c = strtoul(h, nullptr, 16);
   uint8_t m[8] = {(uint8_t)(MFR_COMPANY_ID & 0xFF), (uint8_t)(MFR_COMPANY_ID >> 8), PROTO_VERSION,
                   st.on, (uint8_t)(c >> 16), (uint8_t)(c >> 8), (uint8_t)c, brightNowPct()};
@@ -86,11 +90,16 @@ class ServerCB : public NimBLEServerCallbacks {
   }
 };
 
+// Commands (JSON) and wave writes (binary) share one queue, run in order by loop()
 class CommandCB : public NimBLECharacteristicCallbacks {
+  uint8_t kind;
+ public:
+  explicit CommandCB(uint8_t k) : kind(k) {}
   void onWrite(NimBLECharacteristic* c, NimBLEConnInfo& ci) override {
     NimBLEAttValue v = c->getValue();
     static Cmd cmd;                    // host task only: one at a time
     cmd.conn = ci.getConnHandle();
+    cmd.kind = kind;
     cmd.len  = min((size_t)v.length(), sizeof(cmd.data));
     memcpy(cmd.data, v.data(), cmd.len);
     if (xQueueSend(cmdQueue, &cmd, 0) != pdTRUE) {
@@ -103,7 +112,7 @@ class CommandCB : public NimBLECharacteristicCallbacks {
 // info is built when read: uptime and heap change all the time
 class InfoCB : public NimBLECharacteristicCallbacks {
   void onRead(NimBLECharacteristic* c, NimBLEConnInfo& ci) override {
-    char buf[320];
+    char buf[512];
     size_t n = buildInfo(buf, sizeof(buf));
     c->setValue((const uint8_t*)buf, n);
   }
@@ -148,15 +157,19 @@ void bleBegin() {
   chState   = svc->createCharacteristic(UUID_STATE, R | NIMBLE_PROPERTY::NOTIFY, 512);
   chCommand = svc->createCharacteristic(UUID_COMMAND, W, 512);
   chConfig  = svc->createCharacteristic(UUID_CONFIG, R, 512);
-  chInfo    = svc->createCharacteristic(UUID_INFO, R, 320);
+  chInfo    = svc->createCharacteristic(UUID_INFO, R, 512);
   chOtaCtrl = svc->createCharacteristic(UUID_OTA_CTRL, W | NIMBLE_PROPERTY::NOTIFY, 160);
   chOtaData = svc->createCharacteristic(UUID_OTA_DATA, WN, 512);
-  chCommand->setCallbacks(new CommandCB());
+  static const char* const WAVE_UUIDS[WAVE_SLOTS] = {UUID_WAVE, UUID_WAVE1, UUID_WAVE2};
+  for (uint8_t i = 0; i < WAVE_SLOTS; i++) {
+    chWave[i] = svc->createCharacteristic(WAVE_UUIDS[i], R | W, 512);
+    chWave[i]->setCallbacks(new CommandCB(CMD_WAVE0 + i));
+  }
+  chCommand->setCallbacks(new CommandCB(CMD_JSON));
   chInfo->setCallbacks(new InfoCB());
   chOtaCtrl->setCallbacks(new OtaCtrlCB());
   chOtaData->setCallbacks(new OtaDataCB());
   otaBegin(chOtaCtrl);
-  svc->start();
 
   stateFlag = true;                    // fill state/config before the first read
   bleTick();
@@ -192,6 +205,11 @@ static void notifyError(const char* err, const char* op, uint16_t conn) {
 static void runQueued() {
   Cmd cmd;
   while (xQueueReceive(cmdQueue, &cmd, 0) == pdTRUE) {
+    if (cmd.kind >= CMD_WAVE0) {
+      const char* err = applyWaveBinary(cmd.kind - CMD_WAVE0, (const uint8_t*)cmd.data, cmd.len);
+      if (err) notifyError(err, "wave", cmd.conn);
+      continue;
+    }
     JsonDocument doc;
     if (deserializeJson(doc, cmd.data, cmd.len) || !doc.is<JsonObject>()) {
       notifyError("bad json", "", cmd.conn);
@@ -226,6 +244,8 @@ void bleTick() {
     chState->notify();
     n = buildConfig(buf, sizeof(buf));
     chConfig->setValue((const uint8_t*)buf, n);
+    static uint8_t wbuf[WAVE_BIN_MAX];
+    for (uint8_t i = 0; i < WAVE_SLOTS; i++) chWave[i]->setValue(wbuf, waveEncode(waves[i], wbuf));
     updateAdvertising();
   }
 }

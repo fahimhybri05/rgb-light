@@ -33,6 +33,14 @@ void main() {
       expect(s.shownRgb, 0xff003c);
     });
 
+    test("wave revision and the wave's color in force", () {
+      final s = Protocol.parseState({'r': 255, 'g': 255, 'b': 255, 'ch': 6, 'wq': 7, 'wc': '8040ff'});
+      expect(s.waveRev, 7);
+      expect(s.waveRgb, 0x8040ff);
+      expect(s.shownRgb, 0x0040ff, reason: 'the wave color, red channel switched off');
+      expect(Protocol.parseState({}).waveRev, -1);
+    });
+
     test('error notify is told apart from state', () {
       final e = Protocol.parseStateOrError(b('{"err":"bad value","op":"preset"}'));
       expect(e, isA<DeviceError>());
@@ -50,20 +58,26 @@ void main() {
         '"wave":{"ce":0,"h":[5,5,5,5,5,5,15,35,60,85,100,100,100,100,100,100,90,75,60,45,30,20,10,5],'
         '"pe":0,"ps":1200,"pt":1380,"pl":20,"ph":100,"pp":4}}';
 
-    test('round-trips through JSON unchanged', () {
+    test('reads a protocol 1 config, wave included, and round-trips', () {
       final c = Protocol.parseConfig(b(fixture))!;
       expect(c.name, 'Desk');
       expect(c.schedule.onAt, 1080);
       expect(c.presets[0].bright, 80);
       expect(c.presets[3].r, 106);
-      expect(c.wave.hours, kDaylight);
-      expect(c.wave.period, 4);
-      expect(jsonEncode(c.toJson()), fixture);
+      // the 24-hour wave becomes 24 points on the hour, as the firmware migrates it
+      expect(c.wave.points.length, 24);
+      expect(c.wave.points[6], const WavePoint(6 * 3600, 15));
+      expect(c.wave.pulses.single.start, 1200 * 60);
+      expect(c.wave.pulses.single.end, 1380 * 60);
+      expect(c.wave.pulses.single.periodMs, 4000);
+      expect(c.wave.pulses.single.on, isFalse);
+      final again = LightConfig.fromJson(jsonDecode(jsonEncode(c.toJson())) as Map<String, dynamic>);
+      expect(jsonEncode(again.toJson()), jsonEncode(c.toJson()));
     });
 
-    test('half-second period stays a fraction', () {
-      expect(const WaveConfig(period: 2.5).toJson()['pp'], 2.5);
-      expect(const WaveConfig(period: 8).toJson()['pp'], 8);
+    test('a half-second legacy period stays exact', () {
+      final w = WaveProgram.fromLegacy({'pe': 1, 'pp': 2.5});
+      expect(w.pulses.single.periodMs, 2500);
     });
   });
 
@@ -109,8 +123,17 @@ void main() {
     });
 
     test('every command fits one BLE write (512 bytes)', () {
-      final big = LightConfig(name: 'x' * 20, wave: const WaveConfig(hours: [100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100], period: 59.5));
-      expect(Protocol.encode(Protocol.config(big, withName: true)).length, lessThanOrEqualTo(512));
+      final big = LightConfig(name: 'x' * 20, waves: WaveWeek([_fullWave(), _fullWave(), _fullWave()]), loc: (-33.8688, 151.2093));
+      final op = Protocol.config(big, withName: true);
+      expect(op.containsKey('waves'), isFalse, reason: 'the waves have their own characteristics');
+      expect(Protocol.encode(op).length, lessThanOrEqualTo(512));
+      expect(_fullWave().encode().length, 441);
+      expect(_fullWave().encode(format: 1).length, 440);
+    });
+
+    test('preview', () {
+      expect(Protocol.preview(150, rgb: 0xff8800, ms: 9000), {'op': 'preview', 'br': 100, 'c': 'ff8800', 'ms': 5000});
+      expect(Protocol.preview(20, ms: 0), {'op': 'preview', 'br': 20, 'ms': 0});
     });
 
     test('percent rounding matches the firmware', () {
@@ -138,33 +161,111 @@ void main() {
     });
   });
 
+  group('wave program', () {
+    test('binary round-trip with colors and pulses', () {
+      final w = _fullWave();
+      final back = WaveProgram.decode(w.encode())!;
+      expect(back, w);
+      expect(back.points[3].rgb, w.points[3].rgb);
+    });
+
+    test('binary layout, format 1: header, 8-byte points, 13-byte pulses, little-endian', () {
+      const w = WaveProgram(
+        curveOn: true,
+        colorOn: true,
+        points: [WavePoint(0x010203, 50, 0xAABBCC)],
+        pulses: [WavePulse(on: true, start: 10, end: 20, low: 5, high: 95, periodMs: 0x01020304)],
+      );
+      expect(w.encode(format: 1), [
+        1, 3, 1, 1, //
+        3, 2, 1, 50, 1, 0xAA, 0xBB, 0xCC, //
+        1, 10, 0, 0, 20, 0, 0, 5, 95, 4, 3, 2, 1,
+      ]);
+    });
+
+    test('rejects a wrong length or version', () {
+      final bytes = const WaveProgram().encode();
+      expect(WaveProgram.decode(bytes.sublist(0, bytes.length - 1)), isNull);
+      expect(WaveProgram.decode([3, ...bytes.skip(1)]), isNull);
+    });
+
+    test('points are sorted and a taken second moves to the next free one', () {
+      final n = WaveProgram.normalize(const [WavePoint(100, 1), WavePoint(50, 2), WavePoint(100, 3)]);
+      expect(n.map((p) => p.t), [50, 100, 101]);
+    });
+
+    test('JSON round-trip', () {
+      final w = _fullWave();
+      expect(WaveProgram.fromJson(jsonDecode(jsonEncode(w.toJson())) as Map<String, dynamic>), w);
+    });
+  });
+
   group('wave curve', () {
-    // Reference values from the firmware's curveAt() with the default curve
-    const ref = [
-      [0, 5.0000],
-      [1800000, 5.0000],
-      [22500000, 19.1797],
-      [35100000, 97.5391],
-      [55800000, 95.9375],
-      [82200000, 5.4861],
+    // Reference values from the firmware itself: clock_wave.cpp compiled on a PC
+    // (default daylight wave, brightness per mille / 10, every 30 minutes)
+    const daylight = [
+      5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 10.3, 22.3, 35.0, 47.7, 62.0, 75.3, 85.0, 92.0, 97.7, 100.0, //
+      100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 97.9, 92.4, 84.7, 75.9, 67.3, 60.0, 53.8, 47.8, 41.9, 36.1, //
+      30.4, 25.0, 18.9, 12.3, 7.1, 5.0, 5.0,
     ];
-    test('matches the firmware', () {
-      const c = WaveCurve(kDaylight);
-      for (final r in ref) {
-        expect(c.at(r[0].toInt()), closeTo(r[1], 0.01), reason: 'at ${r[0]} ms');
+    test('brightness matches the firmware', () {
+      final c = WaveCurve(WaveProgram.daylightPoints);
+      for (var i = 0; i < daylight.length; i++) {
+        expect(c.at(i * 1800.0), closeTo(daylight[i], 0.051), reason: 'at ${hhmmss(i * 1800)}');
       }
     });
 
-    test('passes through each hour value', () {
-      const c = WaveCurve(kDaylight);
-      for (var h = 0; h < 24; h++) {
-        expect(c.at(h * 3600000), closeTo(kDaylight[h].toDouble(), 1e-9));
+    test('two points wrapping midnight, with colors, match the firmware', () {
+      const pts = [WavePoint(3600, 10, 0xff0000), WavePoint(7217, 90)];
+      final c = WaveCurve(pts);
+      const own = 0x0a141e; // the light's own color in the reference run
+      const ref = [
+        (0, 10.4, 0xfe0000),
+        (3600, 10.0, 0xff0000),
+        (5000, 36.7, 0xad070a),
+        (7217, 90.0, 0x0a141e),
+        (40000, 62.3, 0x5f0d14),
+        (86399, 10.4, 0xfe0000),
+      ];
+      for (final (s, br, rgb) in ref) {
+        expect(c.at(s.toDouble()), closeTo(br, 0.051), reason: 'brightness at $s');
+        expect(c.colorAt(s.toDouble(), own), rgb, reason: 'color at $s');
       }
     });
 
-    test('hh:mm', () {
-      expect(hhmm(0), '00:00');
+    test('never overshoots between points', () {
+      final c = WaveCurve(const [WavePoint(0, 0), WavePoint(60, 100), WavePoint(61, 0), WavePoint(43200, 100)]);
+      for (var s = 0.0; s < 86400; s += 7.3) {
+        final v = c.at(s)!;
+        expect(v, inInclusiveRange(0, 100));
+      }
+      expect(c.at(30), inInclusiveRange(0, 100));
+    });
+
+    test('a pulse starts each window at its low point', () {
+      const u = WavePulse(start: 3600, end: 7200, low: 20, high: 100, periodMs: 4000);
+      expect(pulseFactor(u, 3600 * 1000), closeTo(0.2, 1e-9));
+      expect(pulseFactor(u, 3600 * 1000 + 2000), closeTo(1.0, 1e-9));
+    });
+
+    test('time and period text', () {
       expect(hhmm(1439), '23:59');
+      expect(hhmmss(3661), '01:01:01');
+      expect(hhmmss(3600, short: true), '01:00');
+      expect(periodText(500), '0.5 s');
+      expect(periodText(150000), '2 min 30 s');
+      expect(periodText(4500000), '1 h 15 min');
     });
   });
 }
+
+/// The biggest wave the light takes: 48 colored points and 4 pulses.
+WaveProgram _fullWave() => WaveProgram(
+      curveOn: true,
+      colorOn: true,
+      points: [for (var i = 0; i < 48; i++) WavePoint(i * 1800 + i, (i * 7) % 101, i.isOdd ? 0x102030 * (i % 7) : null)],
+      pulses: [
+        for (var i = 0; i < 4; i++)
+          WavePulse(on: i.isEven, start: i * 3600, end: i * 3600 + 900, low: 10 * i, high: 100 - i, periodMs: 500 + i * 3600000),
+      ],
+    );

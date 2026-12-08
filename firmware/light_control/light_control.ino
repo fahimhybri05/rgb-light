@@ -67,6 +67,7 @@ void setup() {
 
   setupLeds();              // LEDs off while BLE starts
   loadState();
+  clockBegin();             // time zone and location, before the wave picks today's slot
   loadWave();
   bleBegin();
   applyLeds();              // restore saved color
@@ -78,6 +79,7 @@ void loop() {
   checkSchedule();
   waveTick();
   identifyTick();
+  previewTick();
   saveIfNeeded();
   factoryButtonTick();
   otaTick();

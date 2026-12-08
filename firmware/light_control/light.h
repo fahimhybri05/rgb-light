@@ -56,6 +56,15 @@ void startIdentify(uint32_t ms);
 bool identifyActive();
 void identifyTick();
 
+// Preview: show a brightness and color for ms milliseconds without saving or
+// pausing anything (the app's wave editor while a point is dragged). ms 0 ends it.
+void startPreview(uint8_t br, uint8_t r, uint8_t g, uint8_t b, uint32_t ms);
+bool previewActive();
+void previewTick();
+
+// Color the light shows now: the wave's color when it sets one, else the stored one
+void currentColor(uint8_t& r, uint8_t& g, uint8_t& b);
+
 // Channel level 0-255 <-> 0-100 %, rounded (same rounding as the app)
 uint8_t toPct(uint8_t v);
 uint8_t fromPct(long p);

@@ -28,6 +28,9 @@ class LightState {
   final bool waveActive;
   final int brightNow; // brightness in force, wave included
   final bool waveHeld;
+  final int waveRev; // bumps when the wave changes (protocol 2); -1 unknown
+  final int waveSlot; // wave slot in force today (protocol 3); -1 none, -2 unknown
+  final int? waveRgb; // the wave's color in force now, if it sets one
   final bool identifying;
   final List<PresetSwatch> presets;
 
@@ -42,6 +45,9 @@ class LightState {
     this.waveActive = false,
     this.brightNow = 100,
     this.waveHeld = false,
+    this.waveRev = -1,
+    this.waveSlot = -2,
+    this.waveRgb,
     this.identifying = false,
     this.presets = const [],
   });
@@ -51,16 +57,15 @@ class LightState {
   /// The stored color, all channels.
   Color get color => Color.fromARGB(255, r, g, b);
 
-  /// The color the LED shows: switched-off channels dark.
-  Color get shownColor => Color.fromARGB(
-        255,
-        channelOn(0) ? r : 0,
-        channelOn(1) ? g : 0,
-        channelOn(2) ? b : 0,
-      );
+  /// The color the LED shows: the wave's color when it sets one, switched-off channels dark.
+  Color get shownColor => Color(0xFF000000 | shownRgb);
 
-  int get shownRgb =>
-      (channelOn(0) ? r : 0) << 16 | (channelOn(1) ? g : 0) << 8 | (channelOn(2) ? b : 0);
+  int get shownRgb {
+    final c = waveRgb ?? (r << 16 | g << 8 | b);
+    return (channelOn(0) ? (c >> 16) & 0xFF : 0) << 16 |
+        (channelOn(1) ? (c >> 8) & 0xFF : 0) << 8 |
+        (channelOn(2) ? c & 0xFF : 0);
+  }
 
   LightState copyWith({
     int? r,
@@ -83,6 +88,9 @@ class LightState {
         waveActive: waveActive,
         brightNow: brightNow ?? this.brightNow,
         waveHeld: waveHeld ?? this.waveHeld,
+        waveRev: waveRev,
+        waveSlot: waveSlot,
+        waveRgb: waveRgb,
         identifying: identifying,
         presets: presets,
       );

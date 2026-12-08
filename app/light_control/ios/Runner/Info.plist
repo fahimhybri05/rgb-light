@@ -4,6 +4,8 @@
 <dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Light Control uses Bluetooth to find and control your lights.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Light Control uses your rough location once, when you ask, so a light can follow sunrise and sunset.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>

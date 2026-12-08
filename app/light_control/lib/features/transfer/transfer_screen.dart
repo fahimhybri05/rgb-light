@@ -7,7 +7,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../app_scope.dart';
-import '../../ble/protocol.dart';
 import '../../data/transfer.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
@@ -135,8 +134,7 @@ class _ImportScreenState extends State<ImportScreen> {
         final c = scope.lights.byMac(e.mac);
         if (e.config == null || c == null || !c.isOnline) continue;
         try {
-          await c.send(Protocol.config(e.config!, withName: true));
-          await c.reloadConfig();
+          await c.applyConfig(e.config!, withName: true);
           sent++;
         } catch (_) {}
       }
@@ -161,7 +159,7 @@ class _ImportScreenState extends State<ImportScreen> {
             title: 'In this file',
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('${f.lights.length} lights, $known already in this app', style: LcText.body),
-              Text('${f.groups.length} groups and ${f.scenes.length} scenes', style: LcText.body),
+              Text('${f.groups.length} groups, ${f.scenes.length} scenes and ${f.templates.length} wave templates', style: LcText.body),
               if (f.exported != null) Text('Exported ${f.exported!.toLocal().toString().substring(0, 16)}', style: LcText.small),
               const SizedBox(height: Lc.s3),
               for (final l in f.lights) Text(l.name, style: LcText.small),

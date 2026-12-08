@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/time_format.dart';
 import 'tokens.dart';
 
 /// Type scale (modular, ratio ~1.25 from 15 px body).
@@ -37,7 +38,7 @@ class LcText {
   static const small = TextStyle(fontFamily: Lc.body, fontSize: 13, height: 1.4, color: Lc.ash);
 }
 
-ThemeData buildTheme([Brightness brightness = Brightness.dark]) {
+ThemeData buildTheme([Brightness brightness = Brightness.dark, bool use24h = true]) {
   final p = brightness == Brightness.dark ? LcPalette.dark : LcPalette.light;
   final scheme = ColorScheme(
     brightness: brightness,
@@ -57,7 +58,7 @@ ThemeData buildTheme([Brightness brightness = Brightness.dark]) {
     useMaterial3: true,
     brightness: brightness,
     colorScheme: scheme,
-    extensions: [p],
+    extensions: [p, TimeFormatExt(use24h)],
     scaffoldBackgroundColor: p.bg,
     fontFamily: Lc.body,
     textTheme: TextTheme(

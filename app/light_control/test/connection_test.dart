@@ -7,17 +7,19 @@ import 'package:light_control/ble/presence.dart';
 import 'package:light_control/ble/protocol.dart';
 import 'package:light_control/data/store.dart';
 import 'package:light_control/models/home_models.dart';
+import 'package:light_control/models/light_config.dart';
 
 import 'fake_link.dart';
 
 void main() {
+  waveTests();
   group('LightConnection', () {
     test('connects, reads state/config/info and sets the clock', () async {
       final link = FakeLink('aa');
       final c = LightConnection(link);
       await c.connect();
       expect(c.status, LinkStatus.online);
-      expect(c.info!.fw, '2.0.0');
+      expect(c.info!.fw, '2.1.0');
       expect(c.config!.name, 'Fake aa');
       expect(link.commands.first['op'], 'time');
       c.dispose();
@@ -179,6 +181,77 @@ void main() {
       scanner.adapter(true);
       await settle();
       expect(m.of('b').isOnline, isTrue);
+    });
+  });
+}
+
+void waveTests() {
+  group('Wave (protocol 2)', () {
+    const w = WaveProgram(curveOn: true, colorOn: true, points: [WavePoint(3600, 20, 0xff0000), WavePoint(7200, 80)]);
+
+    test('connect reads the wave into the config', () async {
+      final link = FakeLink('aa')..waveBytes = w.encode();
+      final c = LightConnection(link);
+      await c.connect();
+      expect(c.supportsWave, isTrue);
+      expect(c.config!.wave, w);
+      expect(c.config!.name, 'Fake aa');
+      c.dispose();
+    });
+
+    test('a stale service cache is cleared and the wave read again', () async {
+      final link = FakeLink('aa')
+        ..waveBytes = w.encode()
+        ..staleCache = true;
+      final c = LightConnection(link);
+      await c.connect();
+      expect(c.isOnline, isTrue);
+      expect(link.rediscoveries, 1);
+      expect(c.config!.wave, w);
+      c.dispose();
+    });
+
+    test('saving writes the binary wave, and a newer revision is read again', () async {
+      final link = FakeLink('aa');
+      final c = LightConnection(link);
+      await c.connect();
+      await c.writeWave(w);
+      expect(link.waveWrites.single, w.encode(format: 1), reason: 'a protocol 2 light gets format 1');
+      expect(c.config!.wave, w);
+
+      // another phone saves a different wave: the notify's wq changes
+      const other = WaveProgram(points: [WavePoint(10, 10)]);
+      final reads = link.waveReads;
+      link.waveBytes = other.encode();
+      link.notifyState({'wq': 99});
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(link.waveReads, greaterThan(reads));
+      expect(c.config!.wave, other);
+      c.dispose();
+    });
+
+    test('applying a config sends the settings, then the wave', () async {
+      final link = FakeLink('aa');
+      final c = LightConnection(link);
+      await c.connect();
+      link.commands.clear();
+      await c.applyConfig(const LightConfig(name: 'Copy', waves: WaveWeek([w, WaveProgram.unused, WaveProgram.unused])));
+      expect(link.commands.single['op'], 'config');
+      expect(link.commands.single.containsKey('waves'), isFalse);
+      expect(link.waveWrites.single, w.encode(format: 1));
+      c.dispose();
+    });
+
+    test('firmware 2.0 (protocol 1) keeps its wave and is never sent the new one', () async {
+      final link = FakeLink('aa', proto: 1);
+      final c = LightConnection(link);
+      await c.connect();
+      expect(c.supportsWave, isFalse);
+      await c.applyConfig(const LightConfig(name: 'Copy', waves: WaveWeek([w, WaveProgram.unused, WaveProgram.unused])));
+      expect(link.waveWrites, isEmpty);
+      expect(() => c.writeWave(w), throwsStateError);
+      c.dispose();
     });
   });
 }

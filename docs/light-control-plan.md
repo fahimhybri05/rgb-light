@@ -14,7 +14,7 @@
 | 8. Android widget | Done. iOS widget planned: [app/widget.md](app/widget.md) |
 | 9. Docs | Done: [README.md](README.md) |
 
-The Android debug APK builds (`compileSdk` 37), `flutter analyze` is clean and 37 tests pass. Nothing has run on hardware yet: see [testing.md](testing.md).
+Firmware 2.2.0 (protocol 3: weekday waves, sunrise/sunset points, curve styles, pulse shapes, date and time zone with daylight saving, CIE dimming with 13-bit PWM) is flashed on an ESP32-C3 SuperMini and boots clean. On 2.1.0 (protocol 2) the app on an Android phone (Galaxy S24 Ultra) confirmed pairing, auto-connect and reading the wave; the 2.2.0 app build still has to be tried on the phone. `flutter analyze` is clean and 80 tests pass. The rest of the hardware checklist is in [testing.md](testing.md).
 
 Changes from this plan, with the reasons:
 - **BLE package:** `universal_ble` instead of `flutter_blue_plus`, which now needs a paid license for commercial use.

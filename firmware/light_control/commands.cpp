@@ -97,47 +97,82 @@ static const char* opSched(JsonObjectConst o) {
   return nullptr;
 }
 
+// {"s":secOfDay} from older apps; {"s","utc","tz"} sets the date and the time
+// zone too (POSIX TZ rule, daylight saving included)
 static const char* opTime(JsonObjectConst o) {
-  if (!has(o, "s")) return "bad value";
-  setClock(num(o, "s", 0, 0, 86399));
-  applyLeds();
-  bleStateChanged();
-  return nullptr;
-}
-
-// Wave fields (op "wave", or config.wave). Missing ce/pe = off; the rest keep their value.
-static const char* applyWave(JsonObjectConst o) {
-  JsonArrayConst h = o["h"];
-  if (!h.isNull() && h.size() != 24) return "bad value";
-  wv.curveEn = num(o, "ce", 0, 0, 1);
-  for (uint8_t i = 0; i < 24 && !h.isNull(); i++) wv.hour[i] = constrain(h[i].as<long>(), 0L, 100L);
-  wv.pulseEn = num(o, "pe", 0, 0, 1);
-  wv.pStart  = num(o, "ps", wv.pStart, 0, 1439);
-  wv.pEnd    = num(o, "pt", wv.pEnd, 0, 1439);
-  wv.pLow    = num(o, "pl", wv.pLow, 0, 100);
-  wv.pHigh   = num(o, "ph", wv.pHigh, 0, 100);
-  if (has(o, "pp")) {                  // seconds, 0.5 steps
-    wv.pPeriod = constrain(lroundf(o["pp"].as<float>() * 2), 1L, 120L);
-  }
-  return nullptr;
-}
-
-static const char* opWave(JsonObjectConst o) {
-  if (num(o, "resume", 0, 0, 1)) {
-    waveHold = false;
-    Serial.println("Wave: resumed");
+  if (has(o, "utc")) {
+    uint32_t utc = o["utc"].as<uint32_t>();
+    const char* tz = o["tz"] | "";
+    if (utc < 1700000000UL || strlen(tz) >= 64) return "bad value";
+    setClockUtc(utc, tz);
   } else {
-    const char* e = applyWave(o);
-    if (e) return e;
-    saveWave();                        // only on save: rare flash writes
-    waveHold = false;
-    Serial.printf("Wave saved: curve %s, pulse %s %s-%s %u-%u%% every %.1fs\n",
-                  wv.curveEn ? "on" : "off", wv.pulseEn ? "on" : "off",
-                  hhmm(wv.pStart).c_str(), hhmm(wv.pEnd).c_str(), wv.pLow, wv.pHigh,
-                  wv.pPeriod / 2.0f);
+    if (!has(o, "s")) return "bad value";
+    setClock(num(o, "s", 0, 0, 86399));
   }
   applyLeds();
   bleStateChanged();
+  return nullptr;
+}
+
+// Only {"resume":1} now: the wave itself is written to the "wave" characteristic
+static const char* opWave(JsonObjectConst o) {
+  if (!num(o, "resume", 0, 0, 1)) return "bad value";
+  waveHold = false;
+  Serial.println("Wave: resumed");
+  applyLeds();
+  bleStateChanged();
+  return nullptr;
+}
+
+// Location for the sun points: {"lat","lon"} or {"clear":1}
+static const char* opLoc(JsonObjectConst o) {
+  if (num(o, "clear", 0, 0, 1)) {
+    clearLocation();
+    Serial.println("Location cleared");
+  } else {
+    if (!has(o, "lat") || !has(o, "lon")) return "bad value";
+    float lat = o["lat"].as<float>(), lon = o["lon"].as<float>();
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return "bad value";
+    setLocation(lat, lon);
+    uint32_t r, s;
+    sunTimes(r, s);
+    Serial.printf("Location %.2f, %.2f: sunrise %s, sunset %s\n", lat, lon,
+                  hhmm(r / 60).c_str(), hhmm(s / 60).c_str());
+  }
+  applyLeds();
+  bleStateChanged();
+  return nullptr;
+}
+
+// A whole wave from wave characteristic `slot` (binary, docs/protocol.md)
+const char* applyWaveBinary(uint8_t slot, const uint8_t* data, size_t len) {
+  static Wave w;                       // ~500 bytes: keep off the loop task's stack
+  if (slot >= WAVE_SLOTS || !waveDecode(data, len, w)) return "bad value";
+  waves[slot] = w;
+  saveWave(slot);                      // only on save: rare flash writes
+  waveResolve();
+  waveRev++;
+  waveHold = false;
+  uint8_t pulses = 0;
+  for (uint8_t i = 0; i < w.np; i++) pulses += w.pul[i].en;
+  Serial.printf("Wave %u saved: days %02x, %u points, curve %s, colors %s, %u of %u pulses on\n",
+                slot, w.days, w.n, w.curveEn ? "on" : "off", w.colorEn ? "on" : "off", pulses, w.np);
+  applyLeds();
+  bleStateChanged();
+  return nullptr;
+}
+
+// Show a brightness/color for a moment, without saving or pausing the wave
+static const char* opPreview(JsonObjectConst o) {
+  uint8_t r = st.r, g = st.g, b = st.b;
+  if (has(o, "c")) {
+    const char* c = o["c"] | "";
+    if (*c == '#') c++;
+    if (strlen(c) != 6) return "bad value";
+    uint32_t v = strtoul(c, nullptr, 16);
+    r = v >> 16; g = (v >> 8) & 0xFF; b = v & 0xFF;
+  }
+  startPreview(num(o, "br", st.bright, 0, 100), r, g, b, num(o, "ms", 1500, 0, 5000));
   return nullptr;
 }
 
@@ -154,11 +189,6 @@ static const char* opConfig(JsonObjectConst o) {
   if (name && checkName(name)) return checkName(name);
   JsonArrayConst ps = o["presets"];
   if (!ps.isNull() && ps.size() != NUM_PRESETS) return "bad value";
-  JsonObjectConst w = o["wave"];
-  if (!w.isNull()) {
-    JsonArrayConst h = w["h"];
-    if (!h.isNull() && h.size() != 24) return "bad value";
-  }
   JsonObjectConst s = o["sched"];
   if (!s.isNull()) applySched(s);
   for (uint8_t i = 0; i < NUM_PRESETS && !ps.isNull(); i++) {
@@ -172,13 +202,14 @@ static const char* opConfig(JsonObjectConst o) {
     p.en     = constrain(a[5] | 0, 0, 1);
     p.at     = constrain(a[6] | 0, 0, 1439);
   }
-  if (!w.isNull()) {
-    applyWave(w);
-    saveWave();
-  }
   if (name) {
     saveName(name);
     bleNameChanged();
+  }
+  JsonArrayConst loc = o["loc"];
+  if (loc.size() == 2) {
+    float lat = loc[0].as<float>(), lon = loc[1].as<float>();
+    if (lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) setLocation(lat, lon);
   }
   waveHold = false;
   applyLeds();
@@ -218,7 +249,10 @@ static const char* opPin(JsonObjectConst o, uint16_t conn) {
 static const char* opFactory() {
   resetState();
   resetWave();
-  saveWave();
+  for (uint8_t i = 0; i < WAVE_SLOTS; i++) saveWave(i);
+  if (locSet) clearLocation();         // also re-resolves the wave
+  else waveResolve();
+  waveRev++;
   waveHold = false;
   prefs.remove("nm");
   defaultName(deviceName);
@@ -241,15 +275,22 @@ const char* runCommand(JsonObjectConst o, uint16_t conn) {
   if (!strcmp(op, "identify")) return opIdentify(o);
   if (!strcmp(op, "pin"))      return opPin(o, conn);
   if (!strcmp(op, "factory"))  return opFactory();
+  if (!strcmp(op, "preview"))  return opPreview(o);
+  if (!strcmp(op, "loc"))      return opLoc(o);
   return "bad op";
 }
 
 // ---------- JSON out ----------
 size_t buildState(char* buf, size_t size, uint16_t seq) {
   int n = snprintf(buf, size, "{\"seq\":%u,\"r\":%u,\"g\":%u,\"b\":%u,\"br\":%u,\"on\":%u,\"ch\":%u,"
-                   "\"wa\":%u,\"wb\":%u,\"wh\":%u,\"id\":%u,\"p\":[",
+                   "\"wa\":%u,\"wb\":%u,\"wh\":%u,\"wq\":%u,\"ws\":%d,\"id\":%u,",
                    seq, st.r, st.g, st.b, st.bright, st.on, st.chOn,
-                   waveActive(), brightNowPct(), waveHold, identifyActive());
+                   waveActive(), brightNowPct(), waveHold, waveRev, waveSlotToday(), identifyActive());
+  uint8_t wr, wg, wb;
+  if (waveColor(wr, wg, wb)) {         // the wave's color in force now
+    n += snprintf(buf + n, size - n, "\"wc\":\"%02x%02x%02x\",", wr, wg, wb);
+  }
+  n += snprintf(buf + n, size - n, "\"p\":[");
   for (uint8_t i = 0; i < NUM_PRESETS; i++) {
     const Preset& p = st.preset[i];
     char h[7];
@@ -273,26 +314,33 @@ size_t buildConfig(char* buf, size_t size) {
     JsonArray a = ps.add<JsonArray>();
     a.add(p.r); a.add(p.g); a.add(p.b); a.add(p.bright); a.add(p.chOn); a.add(p.en); a.add(p.at);
   }
-  JsonObject w = d["wave"].to<JsonObject>();
-  w["ce"] = wv.curveEn;
-  JsonArray h = w["h"].to<JsonArray>();
-  for (uint8_t i = 0; i < 24; i++) h.add(wv.hour[i]);
-  w["pe"] = wv.pulseEn;
-  w["ps"] = wv.pStart;
-  w["pt"] = wv.pEnd;
-  w["pl"] = wv.pLow;
-  w["ph"] = wv.pHigh;
-  if (wv.pPeriod & 1) w["pp"] = wv.pPeriod / 2.0f;
-  else w["pp"] = wv.pPeriod / 2;
+  if (locSet) {
+    JsonArray l = d["loc"].to<JsonArray>();
+    l.add(serialized(String(locLat, 4)));
+    l.add(serialized(String(locLon, 4)));
+  }
   return serializeJson(d, buf, size);
 }
 
 size_t buildInfo(char* buf, size_t size) {
   uint32_t freeHeap = ESP.getFreeHeap();
-  return snprintf(buf, size,
+  int n = snprintf(buf, size,
                   "{\"proto\":%u,\"fw\":\"%s\",\"build\":\"%s %s\",\"uptime\":%lu,\"heap\":%u,"
                   "\"maxBlock\":%u,\"reset\":\"%s\",\"clockSet\":%u,\"clock\":%ld,\"mac\":\"%s\",\"conns\":%u}",
                   PROTO_VERSION, FW_VERSION, __DATE__, __TIME__, millis() / 1000,
                   (unsigned)freeHeap, (unsigned)ESP.getMaxAllocHeap(), resetReason(), clockSet,
                   clockSet ? (long)(clockNowMs() / 60000) : -1L, bleMac().c_str(), bleConnCount());
+  // date, weekday, time zone, today's sun times (seconds after midnight) and location
+  buf[--n] = 0;                        // reopen the object
+  char date[12];
+  if (clockDate(date, sizeof(date))) {
+    n += snprintf(buf + n, size - n, ",\"date\":\"%s\",\"wd\":%d", date, clockWeekday());
+  }
+  uint32_t rise, set;
+  sunTimes(rise, set);
+  n += snprintf(buf + n, size - n, ",\"tz\":\"%s\",\"sun\":[%lu,%lu]", clockTz(),
+                (unsigned long)rise, (unsigned long)set);
+  if (locSet) n += snprintf(buf + n, size - n, ",\"loc\":[%.4f,%.4f]", locLat, locLon);
+  n += snprintf(buf + n, size - n, "}");
+  return n;
 }

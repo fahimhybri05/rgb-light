@@ -37,43 +37,18 @@ class MoreScreen extends StatelessWidget {
                 children: [
                   Text('Theme', style: LcText.small.copyWith(color: p.textSecondary)),
                   const SizedBox(height: Lc.s2),
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: p.surfaceHigh,
-                      borderRadius: BorderRadius.circular(Lc.rPill),
-                      border: Border.all(color: p.border),
-                    ),
-                    child: Row(
-                      children: [
-                        for (final (mode, label) in [
-                          ('dark', 'Dark'),
-                          ('light', 'Light'),
-                          ('system', 'System'),
-                        ])
-                          Expanded(
-                            child: GestureDetector(
-                              onTap: () => store.setThemeMode(mode),
-                              child: AnimatedContainer(
-                                duration: Lc.quick,
-                                padding: const EdgeInsets.symmetric(vertical: Lc.s2),
-                                decoration: BoxDecoration(
-                                  color: store.themeMode == mode ? p.brand : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(Lc.rPill),
-                                ),
-                                child: Text(
-                                  label,
-                                  textAlign: TextAlign.center,
-                                  style: LcText.small.copyWith(
-                                    fontWeight: store.themeMode == mode ? FontWeight.w700 : FontWeight.w400,
-                                    color: store.themeMode == mode ? Colors.white : p.textSecondary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                  _Segments(
+                    options: const [('dark', 'Dark'), ('light', 'Light'), ('system', 'System')],
+                    value: store.themeMode,
+                    onPick: store.setThemeMode,
+                  ),
+                  const SizedBox(height: Lc.s4),
+                  Text('Time format', style: LcText.small.copyWith(color: p.textSecondary)),
+                  const SizedBox(height: Lc.s2),
+                  _Segments(
+                    options: const [('24h', '24-hour'), ('12h', '12-hour (AM/PM)')],
+                    value: store.timeFormat,
+                    onPick: store.setTimeFormat,
                   ),
                 ],
               ),
@@ -135,6 +110,57 @@ class MoreScreen extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// A row of choices in a pill, one selected.
+class _Segments extends StatelessWidget {
+  final List<(String, String)> options; // (value, label)
+  final String value;
+  final ValueChanged<String> onPick;
+  const _Segments({required this.options, required this.value, required this.onPick});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Lc.of(context);
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: p.surfaceHigh,
+        borderRadius: BorderRadius.circular(Lc.rPill),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          for (final (v, label) in options)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: value == v,
+                child: GestureDetector(
+                  onTap: () => onPick(v),
+                  child: AnimatedContainer(
+                    duration: Lc.quick,
+                    padding: const EdgeInsets.symmetric(vertical: Lc.s2),
+                    decoration: BoxDecoration(
+                      color: value == v ? p.brand : Colors.transparent,
+                      borderRadius: BorderRadius.circular(Lc.rPill),
+                    ),
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: LcText.small.copyWith(
+                        fontWeight: value == v ? FontWeight.w700 : FontWeight.w400,
+                        color: value == v ? Colors.white : p.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

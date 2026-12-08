@@ -10,10 +10,11 @@ AppStore sample() {
     id: 'a1',
     mac: 'aa:aa',
     name: 'Desk',
-    config: LightConfig(name: 'Desk', schedule: Schedule(enabled: true, onAt: 400), wave: WaveConfig(curveOn: true, period: 2.5)),
+    config: LightConfig(name: 'Desk', schedule: Schedule(enabled: true, onAt: 400), loc: (52.52, 13.405), waves: WaveWeek([WaveProgram(curveOn: true, colorOn: true, days: WaveDays.weekdays, points: [WavePoint(3600, 40, 0xff0000), WavePoint(-1800, 90, null, WaveAnchor.sunset, WaveStyle.hold)], pulses: [WavePulse(periodMs: 2500, shape: PulseShape.candle)]), WaveProgram(days: WaveDays.weekend), WaveProgram.unused])),
     addedAt: 1,
   ));
   s.upsertLight(const KnownLight(id: 'b1', mac: 'bb:bb', name: 'Shelf', addedAt: 2));
+  s.saveWaveTemplate('Mine', const WaveProgram(curveOn: true, points: [WavePoint(-600, 70, null, WaveAnchor.sunrise)]));
   s.saveGroup(const LightGroup(id: 'g1', name: 'Bedroom', members: ['aa:aa', 'bb:bb']));
   s.saveScene(const Scene(id: 's1', name: 'Evening', entries: [
     SceneEntry(mac: 'aa:aa', on: true, r: 255, g: 120, b: 0, bright: 40),
@@ -35,6 +36,7 @@ void main() {
     expect(b.lightByMac('aa:aa')!.config!.toJson(), a.lightByMac('aa:aa')!.config!.toJson());
     expect(b.groups.single.toJson(), a.groups.single.toJson());
     expect(b.scenes.single.toJson(), a.scenes.single.toJson());
+    expect(b.waveTemplates.single.toJson(), a.waveTemplates.single.toJson());
   });
 
   test('imported unknown lights use the MAC as device ID', () {

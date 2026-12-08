@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../data/store.dart';
 import '../models/home_models.dart';
+import '../models/wave_program.dart';
 import 'light_connection.dart';
 import 'link.dart';
 import 'presence.dart';
@@ -245,6 +246,23 @@ class ConnectionManager extends ChangeNotifier {
       if (c == null || !c.isOnline) return;
       try {
         await c.send(op(mac));
+        reached.add(mac);
+      } catch (_) {}
+    }));
+    return reached;
+  }
+
+  /// Save the same waves (and the light location, when given) on several
+  /// lights, so they run in step; their clocks come from the same phone. Lights
+  /// with protocol 2 get slot 0 only. Returns the macs reached.
+  Future<Set<String>> wavesTo(Iterable<String> macs, WaveWeek week, {(double, double)? loc}) async {
+    final reached = <String>{};
+    await Future.wait(macs.map((mac) async {
+      final c = byMac(mac);
+      if (c == null || !c.isOnline || !c.supportsWave) return;
+      try {
+        if (loc != null && c.supportsWeek) await c.setLocation(loc);
+        await c.writeWaves(week);
         reached.add(mac);
       } catch (_) {}
     }));

@@ -201,8 +201,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     }
     if (twin?.config != null) {
       try {
-        await conn.send(Protocol.config(twin!.config!));
-        await conn.reloadConfig();
+        await conn.applyConfig(twin!.config!);
       } catch (_) {}
     }
     if (mounted) Navigator.pop(context);

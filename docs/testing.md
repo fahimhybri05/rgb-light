@@ -4,13 +4,15 @@
 
 ### App: `cd app/light_control && flutter test`
 
-37 tests, no radio needed. BLE is replaced by `test/fake_link.dart`, and scanning by a `FakeScanner` in `test/connection_test.dart`.
+83 tests, no radio needed. BLE is replaced by `test/fake_link.dart`, and scanning by a `FakeScanner` in `test/connection_test.dart`.
 
 | File | Covers |
 |---|---|
-| `test/protocol_test.dart` | Parsing `state` (fixture from protocol.md), error notifies, `config` round-trip byte for byte, `info`, every command builder, the 512-byte size limit for the largest `config`, percent rounding, advertising data, OTA packet layout, the wave curve against reference values from the firmware's formula |
-| `test/connection_test.dart` | Connect flow (reads and clock set), pairing failure, slider coalescing (only first and last values are written), notifications update state, dropped link goes offline; manager: group fan-out reports unreachable lights, forgetting a light disposes its connection; auto-connect: scans while a light is offline and connects it when seen (device IDs matched without regard to case), a dropped light starts the scan again, unknown devices are ignored, the add-light screen's hold and the app's pause stop the scan, Bluetooth turning on retries every light |
-| `test/transfer_test.dart` | Export, wipe and import gives identical data; unknown lights get the MAC as ID; merge keeps the local ID; partial export; rejecting other or newer files; store save and load |
+| `test/protocol_test.dart` | Parsing `state` (fixture from protocol.md, `wq`/`wc`), error notifies, reading a protocol 1 `config` and converting its 24-hour wave, `info`, every command builder, the 512-byte size limit (`config` with a location) and the 441-byte wave (440 in format 1), percent rounding, advertising data, OTA packet layout; wave: binary layout byte for byte, round-trips, rejecting bad bytes, sorting points; the curve and colors against values from the firmware's own `clock_wave.cpp` compiled on a PC, no overshoot, pulse timing, time and period text |
+| `test/connection_test.dart` | Connect flow; wave (protocol 2): read on connect, a stale service cache cleared and read again, save writes the binary wave, a new `wq` re-reads it, `applyConfig` sends config then wave, firmware 2.0 never gets the new wave; (reads and clock set), pairing failure, slider coalescing (only first and last values are written), notifications update state, dropped link goes offline; manager: group fan-out reports unreachable lights, forgetting a light disposes its connection; auto-connect: scans while a light is offline and connects it when seen (device IDs matched without regard to case), a dropped light starts the scan again, unknown devices are ignored, the add-light screen's hold and the app's pause stop the scan, Bluetooth turning on retries every light |
+| `test/wave3_test.dart` | Protocol 3: wave format 2 decoded from the firmware's own bytes and round-tripped with days, sun anchors, styles and shapes; format 1 for protocol 2 lights; rejecting unknown anchors and shapes; placing points like `waveResolve()`; straight, hold and smooth stretches, all 5 pulse shapes (the candle's random flicker included) and a curve between sun points against values from the firmware compiled on a PC; CIE light output; sun times for Berlin, Dhaka and Tromsø within a minute of the firmware; POSIX time zone rules for Central Europe, US Eastern, Sydney and fixed offsets; the `time` op with date and rule; reading 3 slots, sun times and date on connect, the clock with the rule, saving to a slot, a protocol 2 light keeping one slot, setting and clearing the location; weekday lookup and free days; config JSON with waves and location, and older files with one wave; all built-in templates valid |
+| `test/time_format_test.dart` | 24-hour and 12-hour (AM/PM) text for every form `hhmm()`/`hhmmss()` give, template descriptions in the chosen format, and the setting saved with the app data |
+| `test/transfer_test.dart` | Export, wipe and import gives identical data (wave templates, weekday waves and sun points included); unknown lights get the MAC as ID; merge keeps the local ID; partial export; rejecting other or newer files; store save and load |
 
 `flutter analyze` reports no issues.
 
@@ -58,7 +60,16 @@ These steps need a board and a phone. None of them has been run yet, because the
 3. Go through each tab of the light screen. Each control must change the LED. Then check:
    - Save schedule and Save wave persist after the screen is reopened.
    - Rename, find, change PIN, copy settings, factory reset and forget all work.
-4. **Groups:** create one with both lights and use all on/off, brightness, color and presets. Turn one light off at the mains: it is listed under "Not reached", and the other still reacts.
+   - **Wave (firmware 2.2):**
+     - After connecting, the Device page shows today's date and the phone's time zone; the serial log shows `Clock set to <date> <time> (<rule>)`.
+     - Set the location: the editor's sun card shows today's sunrise and sunset, matching a weather app within a few minutes.
+     - Add a sunrise point; it sits on the dashed sunrise line. Change the location: it moves with it.
+     - Make a Mon–Fri and a Sat, Sun wave: the calendar icon is on today's, and the light follows it.
+     - Try each pulse shape with a short period and watch the LED; candle flickers alike on two lights.
+     - Fade from 10 % to 0 % over a minute: no visible steps at the low end.
+     - Undo and redo across a few edits; leaving with unsaved changes asks first.
+     - Power-cycle the light, connect, and check the waves, location and time zone are kept.
+4. **Groups:** create one with both lights and use all on/off, brightness, color and presets. Use **Same wave on all** from a light and from a template; both lights then follow it in step. Turn one light off at the mains: it is listed under "Not reached", and the other still reacts.
 5. **Scenes:** save, change the lights, apply. Both lights must return to the saved look.
 6. **Export and import:**
    - export everything

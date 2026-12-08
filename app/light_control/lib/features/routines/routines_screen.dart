@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../ble/protocol.dart';
+import '../../core/wave_curve.dart' show hhmm;
 import '../../models/home_models.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
@@ -14,12 +15,7 @@ import '../light/light_screen.dart';
 class RoutinesScreen extends StatelessWidget {
   const RoutinesScreen({super.key});
 
-  String _fmt(int min) {
-    final m = min.clamp(0, 1439);
-    final h = m ~/ 60;
-    final mm = m % 60;
-    return '${h.toString().padLeft(2, '0')}:${mm.toString().padLeft(2, '0')}';
-  }
+  String _fmt(int min) => hhmm(min.clamp(0, 1439));
 
   @override
   Widget build(BuildContext context) {
@@ -83,13 +79,17 @@ class _RoutineCard extends StatelessWidget {
         : sched.enabled
             ? 'Daily ${fmt(sched.onAt)} → ${fmt(sched.offAt)}'
             : 'Daily schedule off';
+    final used = cfg?.waves.slots.where((w) => w.used).length ?? 0;
     final waveText = wave == null
         ? 'No wave loaded'
-        : !wave.curveOn && !wave.pulseOn
-            ? 'Daylight wave off'
+        : used > 1
+            ? '$used waves across the week'
+            : !wave.isOn
+            ? 'Light wave off'
             : [
-                if (wave.curveOn) 'Daylight curve',
-                if (wave.pulseOn) 'Pulse ${wave.pulseLow}–${wave.pulseHigh}%',
+                if (wave.curveOn) 'Wave of ${wave.points.length} points',
+                if (wave.colorOn) 'colors',
+                if (wave.anyPulseOn) '${wave.pulses.where((u) => u.on).length} pulse${wave.pulses.where((u) => u.on).length == 1 ? '' : 's'}',
               ].join(' · ');
 
     return GlassCard(
@@ -120,7 +120,7 @@ class _RoutineCard extends StatelessWidget {
                 ),
                 const SizedBox(height: Lc.s1),
                 Text(schedText, style: LcText.small.copyWith(color: (sched?.enabled ?? false) ? p.textPrimary : p.textSecondary)),
-                Text(waveText, style: LcText.small.copyWith(color: (wave?.curveOn ?? false) || (wave?.pulseOn ?? false) ? p.brand : p.textSecondary)),
+                Text(waveText, style: LcText.small.copyWith(color: (wave?.isOn ?? false) ? p.brand : p.textSecondary)),
                 if (online && (s?.waveHeld ?? false)) ...[
                   const SizedBox(height: Lc.s2),
                   Align(

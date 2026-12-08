@@ -9,6 +9,9 @@
 // connHandle is the connection that sent it (the pin op keeps that phone's bond).
 const char* runCommand(JsonObjectConst o, uint16_t connHandle);
 
+// A wave written to wave characteristic `slot` (binary). Same return as runCommand.
+const char* applyWaveBinary(uint8_t slot, const uint8_t* data, size_t len);
+
 size_t buildState(char* buf, size_t size, uint16_t seq);
 size_t buildConfig(char* buf, size_t size);
 size_t buildInfo(char* buf, size_t size);

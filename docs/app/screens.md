@@ -43,13 +43,38 @@ Shown on first launch when no lights are stored and onboarding has not been dism
 | Color | `color_tab.dart` | Brightness, Hue, and Saturation sliders (live while dragging), plus 9 quick colors. |
 | Mix | `mix_tab.dart` | Red, green, and blue channel sliders and switches. |
 | Presets | `presets_tab.dart` | 2×2 frosted cards with `LightOrb` swatches; tap to use, long-press or tap **Save** to store. |
-| Routines | `schedule_tab.dart`, `wave_tab.dart` | Sub-toggle between **Schedule** (daily on/off + 4 preset times) and **Daylight wave** (interactive `WaveChart`, per-hour fields, daylight reset, breathing pulse). |
+| Routines | `schedule_tab.dart`, `wave_tab.dart` | Sub-toggle between **Schedule** (daily on/off + 4 preset times) and **Light wave**: a summary (the day's curve with a "now" dot, what the wave does, the brightness now, Resume when paused) and **Open wave editor**. |
 | Device | `device_tab.dart` | Rename, find this light (blink), copy settings to other lights, change PIN, update firmware, device diagnostics (pull to refresh), factory reset, forget light. |
+
+## Wave editor (`features/wave/`)
+
+Full screen, opened from the light's Light wave section. `wave_screen.dart` holds the screen; `wave_controls.dart` the time, point, color and pulse controls; `location_sheet.dart` the light's location.
+
+- **Weekday waves** (protocol 3): a tab per wave, named by its days ("Every day", "Mon–Fri", "Sat, Sun"), with a calendar icon on the one the light runs today, and **+** to add a wave for other days (it starts as a copy). Under the tabs, a toggle per weekday, Monday first: turning a day on here takes it from the other wave that had it. A line names days no wave covers. **Remove this wave** (menu) gives its days to the first wave left. Up to 3 waves.
+
+- **Chart** (`widgets/wave_chart.dart`, `WaveChart`): the curve exactly as the light runs it today, its fill in the curve's colors when colors are on, a color band under it, shaded pulse windows and a live "now" marker. Points that follow the sun wear a gold ring, and dashed gold lines mark today's sunrise and sunset.
+  - Pinch to zoom down to a 2-minute window, drag the background to pan, **Zoom in/out** and **Whole day** buttons.
+  - Tap a point to select it; drag it to move it in time and brightness. Dragged points snap to 5 min, 1 min, 15 s or 1 s depending on zoom.
+  - Double-tap empty space to add a point there.
+- **Brightness** and **Colors** chips: whether the wave sets the brightness and the color.
+- **Points** (up to 48): a list in time order, **Add point** (middle of the longest gap) and **Add at now**. The selected point's editor has:
+  - what the time follows (protocol 3): **Clock**, **Sunrise** or **Sunset**. A sun point is edited at its time today and keeps its offset ("Sunrise + 30 min") on other days.
+  - the time as hour, minute and second, each with − and + (hold to repeat), and a wheel picker on tap
+  - brightness
+  - color: the light's own color, quick colors, warm and cool white, or hue and saturation
+  - how the curve goes on to the next point (protocol 3): **Smooth**, **Straight** or **Hold** (stay, then jump)
+  - previous/next point and delete
+- **Sunrise and sunset** card (protocol 3): today's sun times from the light, and **Set**/**Change** the light's location: **Use this phone's location** (rough location, asked for once) or latitude and longitude typed in, with today's sun times shown before saving. The location is saved on the light at once, separately from the wave.
+- **Pulses** (up to 4): on/off, a shape (protocol 3: Breathe, Ramp, Candle, Blink, Heartbeat, each with a one-line description), all day or a window to the second (may pass midnight), lowest and highest %, and one cycle in seconds (0.5–59.5), minutes (1–59) or hours (1–12).
+- **Templates**: Daylight, Sunrise to sunset, Sleep and wake, Focus hours, Candle evening, Slow breathing, Follow the sun, Wake with the sun, Three steps, Fireplace, Aurora, Ocean and Wind-down beat, plus the user's own (**Save as template** in the menu). Long-press a template to use, rename, copy or delete it; built-in ones can be used or copied. A template replaces the open wave's points and pulses and keeps its days.
+- **Undo** and **Redo** (top bar): every change, up to 60 steps; a drag or slider move is one step.
+- **Preview on the light** (menu, on by default): selecting, dragging or editing a point shows it on the light for a moment with the `preview` op. **Play** (top bar) runs the whole day on the chart and the light in 12 seconds.
+- **Save to light** writes each changed wave to its characteristic. Leaving with unsaved changes asks first. A light on firmware 2.0 shows an **Update** banner instead (the editor needs protocol 2). A light on firmware 2.1 (protocol 2) gets one wave, every day, without the weekday, sun, style and shape controls, and a banner suggests the update.
 
 ## Groups (`features/groups/`)
 
 - **`group_editor.dart`:** Bottom sheet to create, edit, or delete a group.
-- **`group_panel.dart`:** Shown on the Home tab when a group is chosen: **All on / All off**, brightness slider, 8 color swatches, presets 1–4, and a "Not reached" list for offline members.
+- **`group_panel.dart`:** Shown on the Home tab when a group is chosen: **All on / All off**, brightness slider, 8 color swatches, presets 1–4, **Same wave on all** and **Resume**, and a "Not reached" list for offline members. **Same wave on all** copies one member's waves (and its location) or a template to every member in reach (`ConnectionManager.wavesTo()`); the lights then run in step, as each one's clock comes from the phone.
 
 ## Scenes (`features/scenes/scenes_screen.dart`)
 
@@ -58,11 +83,11 @@ Shown on first launch when no lights are stored and onboarding has not been dism
 
 ## Routines (`features/routines/routines_screen.dart`)
 
-Cross-light overview showing every known light's daily schedule and daylight wave status, with one-tap wave resume when paused and direct navigation into that light's Routines section.
+Cross-light overview showing every known light's daily schedule and light wave status (points, colors, pulses), with one-tap wave resume when paused and direct navigation into that light's Routines section.
 
 ## Settings (`features/settings/more_screen.dart`)
 
-- **Appearance:** Theme selector (**Dark**, **Light**, **System**).
+- **Appearance:** Theme selector (**Dark**, **Light**, **System**) and **Time format** (**24-hour**, the default, or **12-hour (AM/PM)**). The time format applies to every time in the app at once: schedules, the wave chart and editor, time pickers (an AM/PM toggle and wheel appear on the 12-hour clock), the Device page clock, sunrise and sunset, routines and template descriptions. It is a display setting only; the lights keep 24-hour time.
 - **Back up and move:** Export settings, Import settings.
 - **Home-screen widget:** Choose the light or group the widget controls.
 - **Help:** Pairing PIN, forgotten PIN (8 s BOOT button reset), out-of-reach tips.

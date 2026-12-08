@@ -19,6 +19,11 @@ abstract class LightLink {
   Future<Uint8List> read(String characteristic);
   Future<void> write(String characteristic, Uint8List value, {bool withoutResponse = false});
   Future<Stream<Uint8List>> subscribe(String characteristic);
+
+  /// Find the services again, dropping what the OS cached. Android keeps a
+  /// bonded light's old service list, so after a firmware update that adds a
+  /// characteristic (2.1's `wave`), reads of it fail until the cache is cleared.
+  Future<void> rediscover();
 }
 
 class UniversalBleLink implements LightLink {
@@ -38,6 +43,14 @@ class UniversalBleLink implements LightLink {
 
   @override
   Future<void> disconnect() => UniversalBle.disconnect(deviceId);
+
+  @override
+  Future<void> rediscover() async {
+    await UniversalBle.discoverServices(
+      deviceId,
+      platformConfig: DiscoverServicesPlatformConfig(android: AndroidDiscoverServicesOptions(clearGattCache: true)),
+    );
+  }
 
   @override
   Future<int> requestMtu(int mtu) async {

@@ -98,8 +98,7 @@ class DeviceTab extends StatelessWidget {
     for (final id in picked) {
       try {
         final c = scope.lights.of(id);
-        await c.send(Protocol.config(cfg));
-        await c.reloadConfig();
+        await c.applyConfig(cfg);
         ok++;
       } catch (_) {}
     }

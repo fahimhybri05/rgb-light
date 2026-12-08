@@ -1,6 +1,6 @@
 # Light Control firmware (ESP32-C3, BLE)
 
-Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.0.0, protocol 1.
+Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.2.0, protocol 3.
 
 The firmware drives one RGB LED and is controlled over **Bluetooth Low Energy** by the Light Control app. It replaces the Wi-Fi version ([firmware-wifi.md](firmware-wifi.md), `esp_32.ino`). The light features are the same and the code for them was moved over unchanged: color, brightness, power, per-channel mix, 4 presets, daily schedule, clock, and the light wave (daylight curve and breathing pulse).
 
@@ -11,6 +11,14 @@ New in the BLE version:
 - Apply a whole configuration in one command (import, copy between lights)
 - Firmware update over BLE (OTA)
 - Factory reset with the BOOT button
+- **2.1:** a free-point light wave: up to 48 points at any second of the day, with brightness and an optional color each, a smooth curve between them, and up to 4 breathing pulses of 0.5 s to 12 h; a `preview` command for the app's wave editor
+- **2.2:**
+  - The light keeps the date and the phone's time zone rule, so it follows daylight saving changes by itself, and the clock survives a restart.
+  - Up to 3 waves for different weekdays.
+  - Points tied to sunrise or sunset, worked out on the light from its location.
+  - A style for each stretch of the curve: smooth, straight or hold.
+  - Pulse shapes: breathe, ramp, candle, blink and heartbeat.
+  - Smooth low dimming: the CIE lightness curve with 13-bit PWM.
 
 Gone: the Wi-Fi access point, the web page and the HTTP API.
 
@@ -113,7 +121,7 @@ A board that ran the Wi-Fi firmware keeps its color, presets, schedule and light
 1. Starts serial.
 2. Sets up the BOOT button and onboard LED.
 3. Starts the LEDs dark.
-4. Loads the state and the wave.
+4. Loads the state, then the time zone and location (`clockBegin()`), then the waves.
 5. Starts BLE.
 6. Restores the saved color.
 7. Marks the running firmware as valid for OTA rollback.
@@ -133,7 +141,7 @@ All light state is changed from `loop()` only. BLE callbacks queue the commands,
 
 Every build-time constant lives here:
 - pins
-- PWM frequency and resolution
+- PWM frequency and resolution: 4 kHz, 13 bits (8191 steps; 13 bits allow at most about 4.9 kHz on the C3)
 - `COMMON_ANODE`
 - the GATT UUIDs
 - `FW_VERSION` and `PROTO_VERSION`
@@ -146,7 +154,7 @@ Every build-time constant lives here:
 
 Moved from `esp_32.ino` with the same logic and comments:
 - `State` and `Preset` structs: the same byte layout, so old saved data still loads
-- `setupLeds()`, `applyLeds()`: `channel × brightness(‰) × 4095 / 255000`, with switched-off channels dark
+- `setupLeds()`, `applyLeds()`: `channel / 255 × lightOutput(brightness) × 8191`, with switched-off channels dark. Since 2.2, `lightOutput()` maps brightness to light along the CIE 1976 lightness curve, so equal steps look equal and the lowest levels stay smooth (1 % is 9 steps, not 1). Before 2.2 the output was linear in brightness, with 4095 steps.
 - `loadState()`: the magic byte and range checks, with defaults when invalid
 - `markDirty()` and `saveIfNeeded()`: save 1 s after the last change, to spare the flash
 - `usePreset()`, `savePreset()`
@@ -162,23 +170,37 @@ New:
   - `startIdentify(ms)` blinks white/off at 2 Hz.
   - `applyLeds()` draws the blink while it runs.
   - `identifyTick()` redraws it and restores the light when it ends.
+- **Preview** (2.1): `startPreview(br, r, g, b, ms)` shows a brightness and color for up to 5 s without saving or pausing the wave; `previewTick()` restores the light. Identify wins over a preview.
 
-### `clock_wave.h/.cpp` — clock, schedule, wave
+### `clock_wave.h/.cpp` — clock, schedule, sun, wave
+
+Clock (rewritten in 2.2):
+- **Two modes.** With a date (`time` op with `utc` and `tz`), `setClockUtc()` sets the system clock to UTC and the POSIX time zone rule with `setenv("TZ")` and `tzset()`; local time, daylight saving included, then comes from `localtime_r()`. The rule is saved under `tz`. Without a date (older apps send only `s`), `setClock()` anchors a time of day to `millis()` as before. A light that knows the date ignores a time-of-day-only set.
+- **`clockBegin()`** loads the time zone and location. The ESP32 keeps its system clock across a software restart (OTA, crash), so when the clock still reads a date after 2023 the light carries on with it; after a power cut it waits for a phone.
+- `clockNowMs()`, `clockWeekday()`, `clockDate()`.
 
 Moved unchanged from `esp_32.ino`:
-- `clockNowMs()`, `setClock()`: time of day only, re-anchored on every call
 - `checkSchedule()`:
   - acts only on the exact minute
   - at midnight, ends a manual wave pause
   - preset times fire before the daily on/off
   - an off time wins over a preset on the same minute
-- `curveCtrl()`, `curveAt()`: Catmull-Rom control points into a cubic Bézier per hour, clamped to 0–100. The app has an exact copy in `lib/core/wave_curve.dart`.
-- `inPulse()`, `waveBright()`, `waveTick()`: the pulse is `((1 − cos 2πt)/2)²`. LEDs refresh at 50 Hz during the pulse and at 1 Hz with the curve alone.
 - `resetReason()`
 
-New:
-- `resetWave()` and `saveWave()`.
-- `waveTick()` calls `bleWaveChanged()`, so the brightness the app shows follows the wave, at most every 5 s.
+Sun (2.2):
+- **`setLocation()` / `clearLocation()`**: latitude and longitude, saved under `loc`.
+- **`sunTimes()`**: today's sunrise and sunset in local time, with the "Almanac for Computers" method (zenith 90.833°). Within about a minute of published tables. Polar day gives 00:00–23:59:59 and polar night noon–noon. Without a location or date: 06:00 and 18:00. The app has the same code in `lib/core/sun.dart`.
+
+The wave (see [protocol.md](protocol.md#wave)):
+- **`Wave`**: weekday bits, up to 48 `WavePoint`s (time or sun offset, brightness, optional color, anchor, style) and 4 `WavePulse`s (shape, window in seconds, low/high %, period in ms). `waves[3]` holds the 3 slots.
+- **`waveResolve()`**: picks today's slot (the first whose days hold today; slot 0 without a date) and places its points for today: sun points at today's sunrise or sunset plus their offset, all sorted (insertion sort, stable), equal times one second apart. It runs after a wave write, a `time`, a `loc`, at start, and when `waveTick()` sees a new day.
+- **`curveAt()`**: per stretch, by the first point's style: a monotone cubic (PCHIP, Fritsch–Butland tangents) that never overshoots, a straight line, or a hold. It wraps around midnight. The app has an exact copy in `lib/core/wave_curve.dart`, tested against values from this code compiled on a PC.
+- **`waveColor()`**: with colors on, fades between the points' colors (smoothstep, straight or held, by style); points without a color use the stored color. `applyLeds()` uses it through `currentColor()`.
+- **`waveBright()`**: the curve's brightness, then the first enabled pulse whose window holds now, scaled between low and high by `pulseLevel()`: breathe `((1 − cos 2πp)/2)²`, ramp, candle (value noise from an integer hash, `hash01()`, eased with a smoothstep, so every light flickers the same), blink, heartbeat. Timed from the window start.
+- **`waveTick()`**: refreshes the LEDs at 50 Hz while the wave runs, and calls `bleWaveChanged()`, so the brightness the app shows follows the wave, at most every 5 s. Once a second it checks for a new day and then re-resolves (another weekday's wave, new sun times).
+- **`waveEncode()` / `waveDecode()`**: the binary format of the wave characteristics, also used to save each slot in NVS. `waveDecode()` reads format 2 and format 1 (2.1), and rejects anything out of range.
+- **`loadWave()`**: reads `ws0`–`ws2`. When `ws0` is missing it converts the wave saved by 2.1 (`wv2`) or the 24-hour wave of 2.0 (`wv`) into slot 0, every day, and saves it; otherwise slot 0 gets the default daylight shape. Slots 1 and 2 start unused.
+- **`waveRev`**: bumps on every save, reset or location change and goes out as `wq` in `state`, so phones read the waves again.
 
 ### `commands.h/.cpp` — ops and JSON
 
@@ -189,15 +211,19 @@ New:
 | `set` | `opSet` | `handleSet()` |
 | `preset` | `opPreset` | `handlePreset()` |
 | `sched` | `opSched` | `handleSched()`; preset times are arrays now |
-| `time` | `opTime` | `handleTime()` |
-| `wave` | `opWave` | `handleWave()` |
+| `time` | `opTime` | `handleTime()`; since 2.2 also `utc` and `tz` |
+| `wave` | `opWave` | `handleWave()`; since 2.1 only `resume` |
 | `config` | `opConfig` | new |
 | `name` | `opName` | new |
 | `identify` | `opIdentify` | new |
 | `pin` | `opPin` | new |
 | `factory` | `opFactory` | new |
+| `preview` | `opPreview` | new in 2.1 |
+| `loc` | `opLoc` | new in 2.2 |
 
-The `num()` helper is the old `argOr()`: it clamps to a range, or returns the default when the field is missing. As with the HTML form, a missing boolean (`en`, `ce`, `pe`, `ro`/`go`/`bo` with `mx`) means off.
+`applyWaveBinary(slot, …)` handles writes to the wave characteristics: decode, save the slot, re-resolve, bump `waveRev`, end a manual pause.
+
+The `num()` helper is the old `argOr()`: it clamps to a range, or returns the default when the field is missing. As with the HTML form, a missing boolean (`en`, `ro`/`go`/`bo` with `mx`) means off.
 
 `buildState()`, `buildConfig()` and `buildInfo()` write the JSON described in [protocol.md](protocol.md).
 
@@ -211,6 +237,7 @@ The `num()` helper is the old `argOr()`: it clamps to a range, or returns the de
   - `state` and `config`: values kept current by `bleTick()`
   - `info`: built at each read
   - `command`: queued (4 deep) for `loop()`; a full queue answers `{"err":"busy"}`
+  - `wave`, `wave1`, `wave2` (slots 0–2): binary writes go through the same queue (tagged with the slot), so they run in order with commands; their read values are refreshed with `config`
   - `ota_ctrl` and `ota_data`: handed to `ota.cpp`
 - **Notifications:**
   - `bleStateChanged()` sets a flag.
@@ -249,14 +276,18 @@ All saved data is in NVS, namespace `rgb`.
 | Key | Contents | Written |
 |---|---|---|
 | `st` | Color, brightness, power, channels, schedule, 4 presets (`State`) | 1 s after the last change |
-| `wv` | Light wave (`Wave`) | On `wave`, `config` or `factory` |
+| `ws0`–`ws2` | Wave slots, in the binary format of the wave characteristics | On a wave write or `factory` |
+| `tz` | POSIX time zone rule | On a `time` op with a new rule |
+| `loc` | Latitude and longitude, 2 floats | On `loc`, `config` with `loc`; removed by `factory` |
+| `wv2` | The wave of 2.1. Read once to convert it, then left alone. | Never by 2.2 |
+| `wv` | The 24-hour wave of 2.0. Read once to convert it, then left alone. | Never by 2.1 or later |
 | `nm` | Device name | On `name`, `config` with a name, or `factory` (removed) |
 | `pk` | Passkey | On `pin` |
 
 The bonds (the phones' pairing keys) are kept by NimBLE in its own NVS namespace.
 
 Not saved:
-- **The clock:** the app sets it on every connect.
+- **The clock:** the app sets it on every connect. It survives a software restart, not a power cut.
 - **The manual wave pause:** it is cleared at restart.
 
 ## Security
@@ -298,7 +329,8 @@ The `factory` command from the app resets the settings and the name only. The pa
 - uptime
 - free heap and the largest block
 - last reset reason
-- clock
+- clock, date, weekday and time zone rule
+- today's sunrise and sunset, and the location
 - MAC
 - connected phones
 
@@ -307,6 +339,7 @@ Reset reasons: `Exception/panic` or a watchdog means a program fault. `Brownout`
 ## Limits
 
 - **Connections:** 3 phones at once (`CONFIG_BT_NIMBLE_MAX_CONNECTIONS`).
-- **Clock:** after a power cut it is unset until a phone connects. Schedule events are skipped if the clock is set to a time past them.
-- **Payload size:** JSON payloads are limited to 512 bytes (the BLE attribute limit). The largest, a full `config`, is about 450 bytes.
+- **Clock:** after a power cut it is unset until a phone connects. Schedule events are skipped if the clock is set to a time past them. The time zone rule is the phone's for the current year; a change of the rule itself (a country dropping daylight saving) reaches the light at the next connect.
+- **Payload size:** payloads are limited to 512 bytes (the BLE attribute limit). The largest JSON, a full `config`, is about 250 bytes; the largest wave is 441 bytes.
+- **Wave:** 3 slots of 48 points and 4 pulses each. Times resolve to the second; sun offsets reach ±12 h; a pulse period is at least 0.5 s and at most 12 h. Sun times are within about a minute.
 - **Notifications:** while the wave runs, `state` notifies at most every 5 s, so the app's brightness can lag the LED by that much.

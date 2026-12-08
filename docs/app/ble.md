@@ -5,7 +5,7 @@ Files: `lib/ble/`. Everything that talks to a light goes through these classes. 
 ## `protocol.dart`
 
 - **`LcUuids`:** the service and characteristic UUIDs. They must match `firmware/light_control/config.h`.
-- **`kProtoVersion`:** the highest protocol version this app understands, currently 1.
+- **`kProtoVersion`:** the highest protocol version this app understands, currently 3. `kWaveProto` (2) is the first with the `wave` characteristic; `kWeekProto` (3) the first with weekday waves (`LcUuids.waves`: `wave`, `wave1`, `wave2`), sun points, styles, shapes, the date and time zone, and `loc`.
 - **`Protocol`** (static helpers):
   - **Parsers:**
     - `parseStateOrError()` returns a `LightState`, or a `DeviceError` for `{"err":…}` notifies.
@@ -13,8 +13,8 @@ Files: `lib/ble/`. Everything that talks to a light goes through these classes. 
     - `parseAdvert()` reads the 6 bytes of manufacturer data after the company ID.
   - **Command builders**, one per op in [../protocol.md](../protocol.md):
     - `setColor`, `setPower`, `setBrightness`, `setMix`, `setLook` (scenes)
-    - `usePreset`, `savePreset`, `schedule`, `time`, `wave`, `waveResume`
-    - `config` (leaves out the name unless `withName: true`)
+    - `usePreset`, `savePreset`, `schedule`, `time` (with `tz`, also `utc` and the rule), `location`, `clearLocation`, `waveResume`, `preview`
+    - `config` (leaves out the name unless `withName: true`, and always leaves out the waves)
     - `name`, `identify`, `pin`, `factory`
   - **OTA:** `otaBegin`, `otaEnd`, `otaAbort`, `otaPacket` (a 4-byte LE offset plus the data), `parseOta`.
   - **Rounding:** `toPct` and `fromPct` round the same way as the firmware.
@@ -51,6 +51,9 @@ One light. It is a `ChangeNotifier` with:
 | `problem` | Last failure, in user words |
 | `errors` | Stream of rejected-command messages, shown as toasts by the light screen |
 | `needsAppUpdate` | The light's protocol is newer than the app |
+| `supportsWave` | The light speaks protocol 2 (firmware 2.1), so it has the `wave` characteristic |
+| `supportsWeek` | The light speaks protocol 3 (firmware 2.2): 3 wave slots, sun points, styles, shapes, date and time zone |
+| `sun` | Today's sunrise and sunset from `info` (06:00/18:00 when unknown) |
 
 **`connect()`** runs these steps in order:
 1. Connect.
@@ -58,8 +61,8 @@ One light. It is a `ChangeNotifier` with:
 3. Pair.
 4. Watch the connection.
 5. Subscribe to `state`.
-6. Read `state`, `config` and `info`.
-7. Set the clock (`time` op).
+6. Read `info`, `state` and `config`, and with protocol 2 the `wave` (protocol 3: all 3 slots) into `config.waves`. If the wave can't be read (Android still has the service list of older firmware cached), `link.rediscover()` clears the cache and the read is tried once more; a light whose wave still can't be read stays connected.
+7. Set the clock (`time` op): the time of day, and the UTC time with the phone's POSIX time zone rule (`core/time_zone.dart`). With protocol 3, read `info` again for today's sun times.
 8. Start a 6-hour timer that sets the clock again.
 
 On failure it tears everything down, sets `problem` and rethrows.
@@ -70,6 +73,9 @@ On failure it tears everything down, sets `problem` and rethrows.
 - `preview(state)` updates the local state at once while a slider moves. The device's notify then confirms it.
 - `reloadConfig()` reads `config` again after a settings change, because `state` notifies don't carry the config.
 - `refresh()` and `readInfo()` read `state`/`config`/`info` again.
+- `readWave()`, `writeWave(wave, slot:)` and `writeWaves(week)`: the binary wave characteristics, format 2 for protocol 3 and format 1 (sun points placed for today, smooth, breathing) for protocol 2, which has slot 0 only. Writes go through the same queue as commands. When a `state` notify carries a `wq` different from the last read, the wave is read again, so a wave saved on another phone shows up.
+- `setLocation(loc)`: the `loc` op (null clears it), then `config` and `info` again.
+- `applyConfig(config, {withName})`: the `config` op (location included), then (protocol 2) the waves. Used by import, "copy settings" and adding a light that was imported before.
 
 **Drops.** When the link drops (the `connected` stream goes false), the connection cancels its subscriptions and fails the waiting commands. It then sets `problem = 'Connection lost.'` and goes `offline`.
 

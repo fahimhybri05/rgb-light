@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/home_models.dart';
+import '../core/wave_templates.dart';
 import '../models/light_config.dart';
 
 /// Where the store keeps its JSON. A file in the app's documents folder;
@@ -57,9 +58,13 @@ class AppStore extends ChangeNotifier {
 
   /// Theme preference: 'dark', 'light', or 'system'.
   String themeMode = 'dark';
+  String timeFormat = '24h'; // '24h' or '12h' (AM/PM), for every time the app shows
 
   /// Whether the first-run onboarding has been completed or skipped.
   bool onboardingDone = false;
+
+  /// Wave shapes the user saved from the wave editor.
+  List<WaveTemplate> waveTemplates = [];
 
   Timer? _saveTimer;
   Future<void> _writeChain = Future.value();
@@ -82,7 +87,9 @@ class AppStore extends ChangeNotifier {
         'scenes': scenes.map((s) => s.toJson()).toList(),
         'widgetTarget': ?widgetTarget,
         if (themeMode != 'dark') 'themeMode': themeMode,
+        if (timeFormat != '24h') 'timeFormat': timeFormat,
         if (onboardingDone) 'onboardingDone': true,
+        if (waveTemplates.isNotEmpty) 'waveTemplates': waveTemplates.map((t) => t.toJson()).toList(),
       };
 
   void fromJson(Map<String, dynamic> j) {
@@ -93,7 +100,9 @@ class AppStore extends ChangeNotifier {
     scenes = list('scenes').map(Scene.fromJson).toList();
     widgetTarget = j['widgetTarget'] as String?;
     themeMode = (j['themeMode'] as String?) ?? 'dark';
+    timeFormat = j['timeFormat'] == '12h' ? '12h' : '24h';
     onboardingDone = (j['onboardingDone'] as bool?) ?? false;
+    waveTemplates = list('waveTemplates').map(WaveTemplate.fromJson).toList();
   }
 
   void _changed() {
@@ -185,10 +194,52 @@ class AppStore extends ChangeNotifier {
     _changed();
   }
 
+  void setTimeFormat(String f) {
+    if (timeFormat == f || (f != '12h' && f != '24h')) return;
+    timeFormat = f;
+    _changed();
+  }
+
   void setThemeMode(String mode) {
     if (themeMode == mode) return;
     themeMode = mode;
     _changed();
+  }
+
+  /// Save a wave shape under [name]; the same name replaces the older one.
+  void saveWaveTemplate(String name, WaveProgram wave) {
+    final old = waveTemplates.where((t) => t.name == name).firstOrNull;
+    final t = WaveTemplate(id: old?.id ?? newId(), name: name, wave: wave);
+    waveTemplates = [for (final x in waveTemplates) if (x.name != name) x, t];
+    _changed();
+  }
+
+  void removeWaveTemplate(String id) {
+    waveTemplates = waveTemplates.where((t) => t.id != id).toList();
+    _changed();
+  }
+
+  /// Rename one of the user's templates. A template already using [name] is replaced.
+  void renameWaveTemplate(String id, String name) {
+    final t = waveTemplates.where((t) => t.id == id).firstOrNull;
+    if (t == null) return;
+    waveTemplates = [
+      for (final x in waveTemplates)
+        if (x.id == id) WaveTemplate(id: id, name: name, wave: x.wave) else if (x.name != name) x,
+    ];
+    _changed();
+  }
+
+  /// A copy of any template (built-in or the user's) as a new one of the user's.
+  WaveTemplate duplicateWaveTemplate(WaveTemplate t) {
+    var name = '${t.name} copy';
+    for (var n = 2; waveTemplates.any((x) => x.name == name); n++) {
+      name = '${t.name} copy $n';
+    }
+    final c = WaveTemplate(id: newId(), name: name, wave: t.wave);
+    waveTemplates = [...waveTemplates, c];
+    _changed();
+    return c;
   }
 
   void setOnboardingDone(bool done) {
@@ -198,10 +249,16 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Replace everything (import with "replace").
-  void replaceAll({required List<KnownLight> lights, required List<LightGroup> groups, required List<Scene> scenes}) {
+  void replaceAll({
+    required List<KnownLight> lights,
+    required List<LightGroup> groups,
+    required List<Scene> scenes,
+    List<WaveTemplate>? waveTemplates,
+  }) {
     this.lights = lights;
     this.groups = groups;
     this.scenes = scenes;
+    if (waveTemplates != null) this.waveTemplates = waveTemplates;
     _changed();
   }
 }

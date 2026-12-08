@@ -2,15 +2,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../ble/protocol.dart';
+import '../../core/wave_templates.dart';
 import '../../models/home_models.dart';
+import '../../models/wave_program.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
 import '../../widgets/lc_slider.dart';
+import '../../widgets/wave_chart.dart';
 import 'group_editor.dart';
 
-/// Control a whole group: power, brightness, color, presets. Each command goes
-/// to every member in parallel; members out of reach are listed by name.
+/// Control a whole group: power, brightness, color, presets, and one light wave
+/// for all. Each command goes to every member in parallel; members out of reach
+/// are listed by name.
 class GroupPanel extends StatefulWidget {
   final LightGroup group;
   const GroupPanel({super.key, required this.group});
@@ -34,6 +38,69 @@ class _GroupPanelState extends State<GroupPanel> {
           for (final m in members)
             if (!reached.contains(m)) scope.store.lightByMac(m)?.name ?? m,
         ]);
+  }
+
+  /// Put the same waves on every member: from one of them, or from a template.
+  Future<void> _waveForAll() async {
+    final scope = AppScope.of(context);
+    final members = widget.group.members;
+    final sources = [
+      for (final m in members)
+        if (scope.lights.byMac(m) case final c? when c.isOnline && c.supportsWave && c.config != null) c,
+    ];
+    final templates = [...kWaveTemplates, ...scope.store.waveTemplates];
+    final pick = await showModalBottomSheet<(WaveWeek, (double, double)?, String)>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) {
+        final p = Lc.of(context);
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          builder: (context, scroll) => ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(Lc.s4, 0, Lc.s4, Lc.s4), children: [
+            Text('One wave for ${widget.group.name}', style: LcText.heading.copyWith(color: p.textPrimary)),
+            const SizedBox(height: Lc.s1),
+            Text('Every light in the group gets the same waves and runs them in step.', style: LcText.small.copyWith(color: p.textSecondary)),
+            if (sources.isNotEmpty) ...[
+              const SizedBox(height: Lc.s4),
+              Text('Copy from a light', style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
+              for (final c in sources)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: SizedBox(width: 72, height: 36, child: WaveMini(wave: c.config!.wave, ownRgb: 0xFFFFFF, accent: p.brand, sun: c.sun)),
+                  title: Text(c.config!.name),
+                  subtitle: Text(c.config!.waves.slots.where((w) => w.used).map((w) => WaveDays.text(w.days)).join(' · ')),
+                  onTap: () => Navigator.pop(context, (c.config!.waves, c.config!.loc ?? c.info?.loc, c.config!.name)),
+                ),
+            ],
+            const SizedBox(height: Lc.s4),
+            Text('Use a template', style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
+            for (final t in templates)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: SizedBox(width: 72, height: 36, child: WaveMini(wave: t.wave, ownRgb: 0xFFFFFF, accent: p.brand)),
+                title: Text(t.name),
+                subtitle: Text(t.builtIn ? t.detailText : 'Yours', maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => Navigator.pop(context, (WaveWeek([t.wave.copyWith(days: WaveDays.all), WaveProgram.unused, WaveProgram.unused]), null, t.name)),
+              ),
+          ]),
+        );
+      },
+    );
+    if (pick == null || !mounted) return;
+    final ok = await confirm(context,
+        title: 'Use "${pick.$3}" on the whole group?',
+        body: 'This replaces the light wave on every light in ${widget.group.name} that is in reach.',
+        action: 'Use on all');
+    if (!ok || !mounted) return;
+    final reached = await scope.lights.wavesTo(members, pick.$1, loc: pick.$2);
+    if (!mounted) return;
+    setState(() => _missed = [
+          for (final m in members)
+            if (!reached.contains(m)) scope.store.lightByMac(m)?.name ?? m,
+        ]);
+    toast(context, reached.isEmpty ? 'No light in the group took the wave.' : 'Wave saved on ${reached.length} of ${members.length} lights');
   }
 
   @override
@@ -107,6 +174,20 @@ class _GroupPanelState extends State<GroupPanel> {
               ),
               if (n < 4) const SizedBox(width: Lc.s2),
             ],
+          ]),
+          const SizedBox(height: Lc.s4),
+          Text('Light wave', style: LcText.small.copyWith(color: p.textSecondary)),
+          const SizedBox(height: Lc.s2),
+          Row(children: [
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: _waveForAll,
+                icon: const Icon(Icons.waves_rounded, size: 18),
+                label: const Text('Same wave on all'),
+              ),
+            ),
+            const SizedBox(width: Lc.s3),
+            OutlinedButton(onPressed: () => _all((_) => Protocol.waveResume()), child: const Text('Resume')),
           ]),
           if (_missed.isNotEmpty) ...[
             const SizedBox(height: Lc.s3),

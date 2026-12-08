@@ -10,7 +10,7 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
   - per-channel mix
   - 4 presets
   - daily schedule and preset times
-  - light wave (daylight curve and breathing pulse)
+  - light waves: up to 3 for different weekdays, points to the second or around sunrise and sunset, smooth, straight or held stretches, color fades, and pulses (breathe, ramp, candle, blink, heartbeat)
 - Many lights at once:
   - a home grid with each light's live color
   - groups, with group power, brightness, color and presets
@@ -37,7 +37,7 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
 cd app/light_control
 flutter pub get
 flutter analyze          # no issues expected
-flutter test             # 37 tests
+flutter test             # 51 tests
 flutter run              # on a USB-connected phone
 flutter build apk --release
 ```
@@ -69,11 +69,14 @@ lib/
     connection_manager.dart all lights: auto-connect, reconnect with backoff, group fan-out
     presence.dart           scanner that spots known lights nearby and Bluetooth on/off
     ota_service.dart        firmware update over BLE
-  core/wave_curve.dart      the daylight curve, identical to the firmware's
+  core/wave_curve.dart      the wave curve, colors, pulse shapes and light output, identical to the firmware's
+  core/sun.dart             sunrise and sunset, the same method as the firmware
+  core/time_zone.dart       the phone's time zone as a POSIX rule, for the light
+  core/wave_templates.dart  built-in wave shapes, and the WaveTemplate model
   data/
     store.dart              app data (lights, groups, scenes) in a JSON file
     transfer.dart           export/import file format, merge/replace
-  models/                   LightState, LightConfig (+Preset, Schedule, WaveConfig), DeviceInfo,
+  models/                   LightState, LightConfig (+Preset, Schedule), WaveProgram, DeviceInfo,
                             KnownLight, LightGroup, Scene
   theme/                    "Afterglow" dark/light tokens and ThemeData (see design.md)
   widgets/                  LightOrb, GlassCard, AmbientBleed, FloatingNavPill, LcSlider, WaveChart, Panel
@@ -84,7 +87,8 @@ lib/
     light/                  light detail: hue ring + Hero orb, color, mix, presets, routines, device
     groups/                 group editor, group control panel
     scenes/                 scenes list, save and apply
-    routines/               cross-light schedules and daylight waves overview
+    routines/               cross-light schedules and light waves overview
+    wave/                   full-screen wave editor: weekday waves, chart, points, pulses, templates, location
     transfer/               export and import screens
     ota/                    firmware update screen
     settings/               Settings tab (theme, backup, widget, help)

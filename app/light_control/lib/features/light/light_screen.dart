@@ -234,7 +234,7 @@ class _RoutinesDeckState extends State<_RoutinesDeck> {
             ),
             child: Row(
               children: [
-                for (final (i, label) in [(0, 'Schedule'), (1, 'Daylight wave')])
+                for (final (i, label) in [(0, 'Schedule'), (1, 'Light wave')])
                   Expanded(
                     child: GestureDetector(
                       onTap: () => setState(() => _sub = i),

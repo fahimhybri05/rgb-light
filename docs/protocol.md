@@ -1,8 +1,8 @@
-# Light Control BLE protocol — version 1
+# Light Control BLE protocol — version 3
 
 This is the contract between the BLE firmware (`firmware/light_control/`) and the Light Control app (`app/light_control/`). Both sides are built against this file, so change it first and bump `PROTO_VERSION` when a change is not backward compatible.
 
-The behavior mirrors the Wi-Fi HTTP API of `esp_32.ino` (see [firmware.md](firmware.md)). Field names are the same wherever possible. One deliberate difference: **all times are integers, minutes after midnight (0–1439)**, instead of `"HH:MM"` strings. That keeps payloads short and parsing trivial on both sides.
+The behavior mirrors the Wi-Fi HTTP API of `esp_32.ino` (see [firmware.md](firmware.md)). Field names are the same wherever possible. One deliberate difference: **all times are integers**, instead of `"HH:MM"` strings: minutes after midnight (0–1439) for the schedule and presets, and seconds after midnight (0–86399) for the [wave](#wave). That keeps payloads short and parsing trivial on both sides.
 
 ## GATT layout
 
@@ -17,8 +17,11 @@ One primary service. All UUIDs share the tail `-f8b6-4b18-8302-fd5fe540b5b4`.
 | `info` | `4c430005-…` | read | JSON, [Info](#info) |
 | `ota_ctrl` | `4c430006-…` | write (with response), notify | JSON, [OTA](#ota) |
 | `ota_data` | `4c430007-…` | write without response | binary, [OTA](#ota) |
+| `wave` | `4c430008-…` | read, write (with response) | binary, [Wave](#wave) slot 0. Protocol 2. |
+| `wave1` | `4c430009-…` | read, write (with response) | binary, wave slot 1. Protocol 3. |
+| `wave2` | `4c43000a-…` | read, write (with response) | binary, wave slot 2. Protocol 3. |
 
-- All payloads except `ota_data` are UTF-8 JSON without whitespace.
+- All payloads except `ota_data` and the wave characteristics are UTF-8 JSON without whitespace.
 - The app requests **MTU 517**. Every JSON payload is at most 512 bytes (the BLE attribute limit).
 - **Security:** every characteristic needs an encrypted and authenticated (MITM) link. The first access triggers OS pairing with a 6-digit passkey. The default passkey is `123456`.
 - The device allows up to **3 connections** at a time and keeps advertising while connected.
@@ -32,7 +35,7 @@ One primary service. All UUIDs share the tail `-f8b6-4b18-8302-fd5fe540b5b4`.
 | Byte | Value |
 |---|---|
 | 0–1 | Company ID `0xFFFF` (test/unassigned), little-endian |
-| 2 | Protocol version (`1`) |
+| 2 | Protocol version (`3`) |
 | 3 | `on` (0/1) |
 | 4–6 | Color as shown: `r`, `g`, `b`, with switched-off channels as 0 |
 | 7 | Brightness in force, % (wave included) |
@@ -44,7 +47,7 @@ The advertisement is refreshed after each state change, so a scan list can show 
 Read from `state`, and notified to **every** connected central after any change. Notifications are coalesced to at most one per 50 ms, so the last value always arrives.
 
 ```json
-{"seq":42,"r":255,"g":150,"b":60,"br":80,"on":1,"ch":7,"wa":0,"wb":80,"wh":0,"id":0,
+{"seq":42,"r":255,"g":150,"b":60,"br":80,"on":1,"ch":7,"wa":1,"wb":80,"wh":0,"wq":3,"ws":0,"id":0,"wc":"ff9a50",
  "p":[["ff963c",80],["ff0000",100],["0000ff",100],["6a00ff",100]]}
 ```
 
@@ -58,6 +61,9 @@ Read from `state`, and notified to **every** connected central after any change.
 | `wa` | 0/1 | The light wave is changing the light now |
 | `wb` | 0–100 | Brightness in force now, wave included |
 | `wh` | 0/1 | Wave paused by hand until midnight |
+| `wq` | int | Wave revision: it changes whenever a wave is saved or reset, or the location changes. A phone that sees a new value reads the wave characteristics again. Protocol 2. |
+| `ws` | int | The wave slot in force today, or `-1` when no slot holds today. Protocol 3. |
+| `wc` | `"rrggbb"` | Only while the wave sets the color: the color in force now (before channel switches). Protocol 2. |
 | `id` | 0/1 | An identify blink is running |
 | `p` | array[4] | Presets: `[hex color as shown, brightness %]` |
 
@@ -73,14 +79,15 @@ The app tells the two apart by the `err` key.
 
 ## Config
 
-The settings of a light, without the live color or power state. They are read from `config` and written with the `config` op. This is the unit of export, import and "copy to other lights".
+The settings of a light, without the live color or power state and without the waves. They are read from `config` and written with the `config` op. Together with the [waves](#wave) this is the unit of export, import and "copy to other lights".
 
 ```json
 {"name":"Desk","sched":{"en":0,"ton":1080,"toff":1380},
  "presets":[[255,150,60,80,7,0,1140],[255,0,0,100,7,0,1200],[0,0,255,100,7,0,1260],[106,0,255,100,7,0,1320]],
- "wave":{"ce":0,"h":[5,5,5,5,5,5,15,35,60,85,100,100,100,100,100,100,90,75,60,45,30,20,10,5],
- "pe":0,"ps":1200,"pt":1380,"pl":20,"ph":100,"pp":4}}
+ "loc":[52.52,13.405]}
 ```
+
+Protocol 1 (firmware 2.0.0) also carried a `wave` object here with 24 hourly values (`ce`, `h`, `pe`, `ps`, `pt`, `pl`, `ph`, `pp`). The app still reads it from older lights and from old export files, and converts it the way the firmware does: 24 points on the hour, and one pulse.
 
 | Field | Meaning |
 |---|---|
@@ -88,33 +95,73 @@ The settings of a light, without the live color or power state. They are read fr
 | `sched.en` | Daily on/off enabled, 0/1 |
 | `sched.ton`, `sched.toff` | On and off times, minutes |
 | `presets[i]` | `[r, g, b, br, ch, en, at]`: color 0–255, brightness %, channel bits, scheduled 0/1, time in minutes |
-| `wave.ce` | Daylight curve on, 0/1 |
-| `wave.h` | 24 brightness % values, one per hour |
-| `wave.pe` | Breathing pulse on, 0/1 |
-| `wave.ps`, `wave.pt` | Pulse window start and end, minutes. Equal values mean all day. |
-| `wave.pl`, `wave.ph` | Pulse low and high, % |
-| `wave.pp` | Seconds per breath, 0.5–60, in 0.5 steps (JSON number) |
+| `loc` | `[latitude, longitude]`, degrees, 4 decimals. Only when a location is set. Protocol 3. |
 
 ## Info
 
-Read-only diagnostics, read once on connect.
+Read from `info`. Built on each read, so `uptime`, `heap` and the clock are current.
 
 ```json
-{"proto":1,"fw":"2.0.0","build":"Dec  7 2026 21:40:00","uptime":1234,"heap":182000,
- "maxBlock":110000,"reset":"Power On","clockSet":1,"clock":1265,"mac":"a0:b1:c2:d3:e4:f5","conns":1}
+{"proto":3,"fw":"2.2.0","build":"Dec  8 2026 15:09:16","uptime":812,"heap":187000,"maxBlock":110580,
+ "reset":"power on","clockSet":1,"clock":1215,"mac":"90:da:72:89:01:7e","conns":1,
+ "date":"2026-12-08","wd":2,"tz":"<+01>-1<+02>,M3.5.0,M10.5.0/3","sun":[29280,57180],"loc":[52.52,13.405]}
 ```
 
 | Field | Meaning |
 |---|---|
-| `proto` | Protocol version. The app refuses a value higher than it knows, and offers an update for a lower one. |
-| `fw` | Firmware version |
-| `build` | Compile date and time |
-| `uptime` | Seconds since boot |
+| `proto`, `fw`, `build` | Protocol version, firmware version, build date |
+| `uptime` | Seconds since start |
 | `heap`, `maxBlock` | Free heap and largest free block, bytes |
-| `reset` | Last reset reason. Same strings as `/info` in firmware.md. |
-| `clockSet`, `clock` | Whether the clock is set, and the time in minutes after midnight (`-1` if not set) |
-| `mac` | BLE MAC address. The app uses it as the light's stable ID in exports. |
-| `conns` | Connected centrals |
+| `reset` | Why the board last started |
+| `clockSet`, `clock` | 1 once the clock is set; local time in minutes, `-1` before |
+| `mac`, `conns` | BLE MAC; connected phones |
+| `date`, `wd` | Local date and weekday (0 Sunday). Only when the light knows the date. Protocol 3. |
+| `tz` | POSIX time zone rule in use (`UTC0` until a phone sends one). Protocol 3. |
+| `sun` | Today's sunrise and sunset, local seconds after midnight. `[21600,64800]` (06:00, 18:00) without a location or date. Protocol 3. |
+| `loc` | `[latitude, longitude]`, only when set. Protocol 3. |
+
+## Wave
+
+A light holds up to **3 waves** ("slots"), each for a set of weekdays. On a given day it runs the first slot whose days include that day; the app keeps the days of the slots apart, so at most one slot holds each day. A day no slot holds has no wave. Without a known date (an older app set only the time of day) slot 0 runs every day, if it is in use.
+
+Each slot is read and written as **binary** on its own characteristic: slot 0 on `wave`, slot 1 on `wave1`, slot 2 on `wave2` (slots 1 and 2 are protocol 3). A write replaces that slot, is saved to flash, bumps `wq`, ends a manual pause and is notified to every phone through `state`. An invalid write is answered with the error notify `{"err":"bad value","op":"wave"}` and changes nothing.
+
+A wave is a curve through up to **48 points**, plus up to **4 pulses**.
+
+- **Points:** each point has a brightness, an optional color, and a time. The time is either a time of day to the second, or an offset of up to ±12 h from today's **sunrise** or **sunset** (protocol 3). Sun times come from the light's [location](#commands) and date, worked out on the light every day; without them the light uses 06:00 and 18:00.
+- **Placing the points:** each day (and after a wave write, a `time` or a `loc`), the light places today's points: sun points at their time today, all sorted by time, equal times moved one second apart, and any pushed past midnight dropped. The app does the same to draw the wave.
+- **Curve:** from each point to the next the curve follows the point's **style** (protocol 3): *smooth*, a monotone cubic (PCHIP) that never overshoots, so it stays between the two points' values; *straight*, a line; or *hold*, the point's value until the next point. The curve wraps around midnight. With one point the brightness is constant. Brightness follows the curve while the curve is on (`flags` bit 0).
+- **Colors:** with colors on (`flags` bit 1), the color fades between the points' colors the same way: a smoothstep for smooth, a straight fade, or held. A point without a color uses the light's own color (`r`,`g`,`b`). Channel switches still apply.
+- **Pulses:** the first enabled pulse whose window holds the current second wins. It scales the brightness in force between `low` and `high` %, one cycle per period, with a **shape** (protocol 3): *breathe* (squared raised cosine), *ramp* (straight up and down), *candle* (a new random level each cycle, eased; the same on every light), *blink* (high for the first half, low for the second), or *heartbeat* (two beats, then rest). Each window starts its first cycle at the start of the window. `start == end` means all day; a window may pass midnight.
+- The wave only acts while the light is on, the clock is set and there is no manual pause.
+- **Brightness to light:** from firmware 2.2 the LEDs follow the CIE 1976 lightness curve with 13-bit PWM, so equal brightness steps look equal and the lowest levels fade smoothly: 50 % is 18 % of full power, 1 % is 9 of 8191 steps. This applies to all brightness, not only the wave.
+
+All numbers are little-endian. Size, format 2: `5 + 8 × points + 13 × pulses`, at most 441 bytes.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | Format version, `2` |
+| 1 | 1 | Flags: bit 0 curve on, bit 1 colors on |
+| 2 | 1 | Days: bit 0 Sunday … bit 6 Saturday; `0` = slot not in use |
+| 3 | 1 | Number of points, 0–48 |
+| 4 | 1 | Number of pulses, 0–4 |
+| 5 | 8 × n | Points |
+| … | 13 × m | Pulses |
+
+Point, 8 bytes:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 3 | `t` (u24). Clock points: seconds 0–86399. Sun points: offset + 43200, so 0–86400 for −12 h to +12 h. |
+| 3 | 1 | `br`, 0–100 |
+| 4 | 1 | Flags: bit 0 has a color; bits 1–2 anchor (0 clock, 1 sunrise, 2 sunset); bits 3–4 style to the next point (0 smooth, 1 straight, 2 hold) |
+| 5 | 3 | `r`, `g`, `b` (ignored without a color) |
+
+Pulse, 13 bytes: `flags` (u8: bit 0 on, bits 1–3 shape: 0 breathe, 1 ramp, 2 candle, 3 blink, 4 heartbeat), `start` (u24, seconds), `end` (u24, seconds), `low` (u8, %), `high` (u8, %), `period` (u32, ms, 500 to 43 200 000 = 0.5 s to 12 h).
+
+**Format 1** (protocol 2, firmware 2.1) has a 4-byte header without the days byte (`1`, flags, points, pulses), only bit 0 in the point and pulse flags, and clock times only. Firmware 2.2 still accepts it on `wave` (the slot then runs every day); the app writes format 1 to a protocol 2 light, with sun points placed for that day, smooth styles and breathing pulses.
+
+The firmware rejects a write whose length does not match, or with any value out of range. Firmware 2.2 moves the wave saved by 2.1 (or the 24-hour wave of 2.0) to slot 0 on its first start; slots 1 and 2 start unused.
 
 ## Commands
 
@@ -129,14 +176,15 @@ Write a JSON object to `command`. The `op` field selects the operation. Unknown 
 | `preset` | `n` (1–4) | Use preset N. Light on. Pauses the wave if the wave is enabled. |
 | | `n`, `save:1` | Store the current color, brightness and channels in preset N. The preset's schedule is kept. |
 | `sched` | `en`, `ton`, `toff`, `pe` (array of 4 × 0/1), `pt` (array of 4 × minutes) | Save the whole schedule. A missing `en` means off. A missing `pe` means no preset is scheduled. |
-| `time` | `s` (0–86399) | Set the clock, seconds after midnight. The app sends this on every connect and every 6 h. |
-| `wave` | `ce`, `h` (24 values), `pe`, `ps`, `pt`, `pl`, `ph`, `pp` | Save the wave. A missing `ce` or `pe` means off; a missing `h`, `ps`, `pt`, `pl`, `ph` or `pp` keeps the old value. Ends a manual pause. |
-| | `resume:1` | End a manual pause only |
-| `config` | `sched`, `presets`, `wave`, optional `name` | Apply a whole [Config](#config) in one write. A missing section is left unchanged. Ends a manual pause. |
+| `time` | `s` (0–86399), and from protocol 3 `utc` (Unix seconds) + `tz` (POSIX TZ rule, under 64 bytes) | Set the clock. With `utc` and `tz` the light keeps the date and turns UTC into local time with the rule, daylight saving changes included, by itself; the rule is saved, and the clock survives a restart (not a power cut). With `s` alone (older apps) it keeps the time of day only; a light that already knows the date then ignores `s`. The app sends all three on every connect and every 6 h. |
+| `loc` | `lat` (−90–90), `lon` (−180–180), or `clear:1` | Where the light is, for sunrise and sunset points. Saved. Bumps `wq` (sun points move). Protocol 3. |
+| `wave` | `resume:1` | End a manual pause. (The wave itself is written to the [`wave`](#wave) characteristic.) |
+| `config` | `sched`, `presets`, optional `name`, optional `loc` | Apply a whole [Config](#config) in one write. A missing section is left unchanged. A `wave` section is ignored. Ends a manual pause. |
+| `preview` | `br` (0–100), optional `c` (`"rrggbb"`, default the stored color), `ms` (0–5000, default 1500) | Show this brightness and color for `ms`, then the normal light again. Nothing is saved and the wave is not paused. `ms:0` ends a preview. Used by the app's wave editor. Protocol 2. |
 | `name` | `name` (1–20 bytes) | Rename. The advertising name changes at once. |
 | `identify` | `ms` (500–10000, default 3000) | Blink white/off at 2 Hz, then return to the normal light |
 | `pin` | `pin` (`"000000"`–`"999999"`) | Change the pairing passkey. Every bond except the caller's is deleted, so other phones must pair again with the new PIN. |
-| `factory` | — | Reset settings to defaults: color, presets, schedule, wave and name. The passkey and bonds are kept. To clear those too, hold the BOOT button for 8 s while the light runs. |
+| `factory` | — | Reset settings to defaults: color, presets, schedule, waves (slot 0 daylight shape, every day; slots 1–2 unused), location and name. The time zone, passkey and bonds are kept. To clear those too, hold the BOOT button for 8 s while the light runs. |
 
 Examples:
 
@@ -146,8 +194,10 @@ Examples:
 {"op":"set","mx":1,"rp":100,"gp":40,"bp":0,"ro":1,"go":1}
 {"op":"preset","n":2}
 {"op":"sched","en":1,"ton":1080,"toff":1380,"pe":[1,0,0,0],"pt":[1140,1200,1260,1320]}
-{"op":"time","s":75600}
-{"op":"wave","ce":1,"h":[5,5,5,5,5,5,15,35,60,85,100,100,100,100,100,100,90,75,60,45,30,20,10,5],"pe":0}
+{"op":"time","s":75600,"utc":1796929200,"tz":"<+01>-1<+02>,M3.5.0,M10.5.0/3"}
+{"op":"loc","lat":52.52,"lon":13.405}
+{"op":"wave","resume":1}
+{"op":"preview","br":60,"c":"ff8800","ms":2000}
 {"op":"identify"}
 ```
 
@@ -178,3 +228,5 @@ Only one OTA can run at a time. Normal commands keep working during an OTA.
 | Version | Firmware | Change |
 |---|---|---|
 | 1 | 2.0.0 | First BLE protocol |
+| 2 | 2.1.0 | Free-point wave on its own `wave` characteristic (48 points to the second, colors, 4 pulses of 0.5 s to 12 h); `preview` op; `wq` and `wc` in `state`; `wave` left out of `config` |
+| 3 | 2.2.0 | Weekday waves: 3 slots (`wave1`, `wave2`), wave format 2 with days, sunrise/sunset points, point styles and pulse shapes; date and time zone in `time`; `loc` op and `loc` in `config`; `ws` in `state`; `date`, `wd`, `tz`, `sun`, `loc` in `info`; CIE lightness and 13-bit PWM |

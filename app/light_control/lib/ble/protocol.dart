@@ -14,10 +14,21 @@ class LcUuids {
   static const info = '4c430005-f8b6-4b18-8302-fd5fe540b5b4';
   static const otaCtrl = '4c430006-f8b6-4b18-8302-fd5fe540b5b4';
   static const otaData = '4c430007-f8b6-4b18-8302-fd5fe540b5b4';
+  static const wave = '4c430008-f8b6-4b18-8302-fd5fe540b5b4'; // protocol 2: wave slot 0
+  static const wave1 = '4c430009-f8b6-4b18-8302-fd5fe540b5b4'; // protocol 3
+  static const wave2 = '4c43000a-f8b6-4b18-8302-fd5fe540b5b4'; // protocol 3
+  static const waves = [wave, wave1, wave2];
 }
 
 /// Highest protocol version this app understands.
-const int kProtoVersion = 1;
+const int kProtoVersion = 3;
+
+/// First protocol with the free-point wave (`wave` characteristic, `preview` op).
+const int kWaveProto = 2;
+
+/// First protocol with weekday waves (3 slots), sun points, point styles, pulse
+/// shapes, the date and time zone in `time`, and the `loc` op.
+const int kWeekProto = 3;
 const int kCompanyId = 0xFFFF;
 const int kDefaultPasskey = 123456;
 
@@ -86,6 +97,9 @@ class Protocol {
       waveActive: n('wa', 0) == 1,
       brightNow: n('wb', n('br', 100)),
       waveHeld: n('wh', 0) == 1,
+      waveRev: n('wq', -1),
+      waveSlot: n('ws', -2),
+      waveRgb: j['wc'] is String ? int.tryParse(j['wc'] as String, radix: 16) : null,
       identifying: n('id', 0) == 1,
       presets: p,
     );
@@ -162,15 +176,34 @@ class Protocol {
         'pt': presets.map((p) => p.at).toList(),
       };
 
-  static Map<String, dynamic> time(DateTime now) =>
-      {'op': 'time', 's': now.hour * 3600 + now.minute * 60 + now.second};
+  /// The phone's clock. [tz] is the POSIX time zone rule (core/time_zone.dart);
+  /// protocol 3 lights keep the date and follow daylight saving with it, older
+  /// ones read only `s`.
+  static Map<String, dynamic> time(DateTime now, {String? tz}) => {
+        'op': 'time',
+        's': now.hour * 3600 + now.minute * 60 + now.second,
+        if (tz != null) ...{'utc': now.millisecondsSinceEpoch ~/ 1000, 'tz': tz},
+      };
 
-  static Map<String, dynamic> wave(WaveConfig w) => {'op': 'wave', ...w.toJson()};
+  /// Where the light is, for sunrise and sunset points (protocol 3).
+  static Map<String, dynamic> location(double lat, double lon) => {
+        'op': 'loc',
+        'lat': double.parse(lat.toStringAsFixed(4)),
+        'lon': double.parse(lon.toStringAsFixed(4)),
+      };
+  static Map<String, dynamic> clearLocation() => {'op': 'loc', 'clear': 1};
+
   static Map<String, dynamic> waveResume() => {'op': 'wave', 'resume': 1};
 
+  /// Show [bright] % in [rgb] for [ms], without saving or pausing anything (protocol 2).
+  /// ms 0 ends a preview early.
+  static Map<String, dynamic> preview(int bright, {int? rgb, int ms = 1500}) =>
+      {'op': 'preview', 'br': bright.clamp(0, 100), 'c': ?(rgb == null ? null : hex(rgb)), 'ms': ms.clamp(0, 5000)};
+
   /// Apply a whole config. Leave out the name when copying to another light.
+  /// The waves are not part of it: they go to the wave characteristics.
   static Map<String, dynamic> config(LightConfig c, {bool withName = false}) {
-    final m = c.toJson();
+    final m = c.toJson()..remove('waves');
     if (!withName) m.remove('name');
     return {'op': 'config', ...m};
   }

@@ -1,10 +1,8 @@
 import 'dart:ui' show Color;
 
-/// Default daylight curve, same values as DAYLIGHT[] in the firmware.
-const List<int> kDaylight = [
-  5, 5, 5, 5, 5, 5, 15, 35, 60, 85, 100, 100, //
-  100, 100, 100, 100, 90, 75, 60, 45, 30, 20, 10, 5,
-];
+import 'wave_program.dart';
+
+export 'wave_program.dart';
 
 /// A saved preset slot: `config.presets[i]` = [r, g, b, br, ch, en, at].
 class Preset {
@@ -83,109 +81,67 @@ class Schedule {
       );
 }
 
-/// Light wave: `config.wave`.
-class WaveConfig {
-  final bool curveOn;
-  final List<int> hours; // 24 values, 0-100
-  final bool pulseOn;
-  final int pulseFrom, pulseTo; // minutes; equal = all day
-  final int pulseLow, pulseHigh; // %
-  final double period; // seconds per breath, 0.5-60
-
-  const WaveConfig({
-    this.curveOn = false,
-    this.hours = kDaylight,
-    this.pulseOn = false,
-    this.pulseFrom = 20 * 60,
-    this.pulseTo = 23 * 60,
-    this.pulseLow = 20,
-    this.pulseHigh = 100,
-    this.period = 4,
-  });
-
-  WaveConfig copyWith({
-    bool? curveOn,
-    List<int>? hours,
-    bool? pulseOn,
-    int? pulseFrom,
-    int? pulseTo,
-    int? pulseLow,
-    int? pulseHigh,
-    double? period,
-  }) =>
-      WaveConfig(
-        curveOn: curveOn ?? this.curveOn,
-        hours: hours ?? this.hours,
-        pulseOn: pulseOn ?? this.pulseOn,
-        pulseFrom: pulseFrom ?? this.pulseFrom,
-        pulseTo: pulseTo ?? this.pulseTo,
-        pulseLow: pulseLow ?? this.pulseLow,
-        pulseHigh: pulseHigh ?? this.pulseHigh,
-        period: period ?? this.period,
-      );
-
-  Map<String, dynamic> toJson() => {
-        'ce': curveOn ? 1 : 0,
-        'h': hours,
-        'pe': pulseOn ? 1 : 0,
-        'ps': pulseFrom,
-        'pt': pulseTo,
-        'pl': pulseLow,
-        'ph': pulseHigh,
-        'pp': period == period.roundToDouble() ? period.toInt() : period,
-      };
-
-  static WaveConfig fromJson(Map<String, dynamic> j) {
-    final h = j['h'];
-    return WaveConfig(
-      curveOn: j['ce'] == 1,
-      hours: h is List && h.length == 24 ? h.map((e) => (e as num).toInt().clamp(0, 100)).toList() : kDaylight,
-      pulseOn: j['pe'] == 1,
-      pulseFrom: (j['ps'] as num?)?.toInt() ?? 20 * 60,
-      pulseTo: (j['pt'] as num?)?.toInt() ?? 23 * 60,
-      pulseLow: (j['pl'] as num?)?.toInt() ?? 20,
-      pulseHigh: (j['ph'] as num?)?.toInt() ?? 100,
-      period: (j['pp'] as num?)?.toDouble() ?? 4,
-    );
-  }
-}
-
-/// The settings of a light without its live color: `config` (docs/protocol.md).
+/// The settings of a light without its live color: `config` (docs/protocol.md)
+/// plus its waves, which protocol 2 and 3 keep in their own characteristics.
 /// The unit of export, import and "copy to other lights".
 class LightConfig {
   final String name;
   final Schedule schedule;
   final List<Preset> presets; // 4
-  final WaveConfig wave;
+  final WaveWeek waves;
+  final (double, double)? loc; // latitude, longitude for sunrise/sunset points
 
   const LightConfig({
     required this.name,
     this.schedule = const Schedule(),
     this.presets = Preset.defaults,
-    this.wave = const WaveConfig(),
+    this.waves = const WaveWeek(),
+    this.loc,
   });
 
-  LightConfig copyWith({String? name, Schedule? schedule, List<Preset>? presets, WaveConfig? wave}) => LightConfig(
+  /// The first wave slot: the only one before protocol 3.
+  WaveProgram get wave => waves[0];
+
+  LightConfig copyWith({
+    String? name,
+    Schedule? schedule,
+    List<Preset>? presets,
+    WaveWeek? waves,
+    (double, double)? loc,
+    bool clearLoc = false,
+  }) =>
+      LightConfig(
         name: name ?? this.name,
         schedule: schedule ?? this.schedule,
         presets: presets ?? this.presets,
-        wave: wave ?? this.wave,
+        waves: waves ?? this.waves,
+        loc: clearLoc ? null : (loc ?? this.loc),
       );
 
   Map<String, dynamic> toJson() => {
         'name': name,
         'sched': schedule.toJson(),
         'presets': presets.map((p) => p.toJson()).toList(),
-        'wave': wave.toJson(),
+        'waves': waves.toJson(),
+        if (loc != null) 'loc': [loc!.$1, loc!.$2],
       };
 
+  /// Also reads files from app 2.1 and older, with one "wave".
   static LightConfig fromJson(Map<String, dynamic> j) {
     final ps = j['presets'];
+    final l = j['loc'];
     return LightConfig(
       name: j['name'] as String? ?? '',
       schedule: j['sched'] is Map ? Schedule.fromJson(Map<String, dynamic>.from(j['sched'])) : const Schedule(),
       presets: ps is List && ps.length == 4 ? ps.map((p) => Preset.fromJson(p as List)).toList() : Preset.defaults,
-      wave: j['wave'] is Map ? WaveConfig.fromJson(Map<String, dynamic>.from(j['wave'])) : const WaveConfig(),
+      waves: j['waves'] is List
+          ? WaveWeek.fromJson(j['waves'])
+          : j['wave'] is Map
+              ? const WaveWeek().withSlot(0, WaveProgram.fromJson(Map<String, dynamic>.from(j['wave'])))
+              : const WaveWeek(),
+      loc: l is List && l.length == 2 && l[0] is num && l[1] is num
+          ? ((l[0] as num).toDouble(), (l[1] as num).toDouble())
+          : null,
     );
   }
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/time_zone.dart';
 import '../models/device_info.dart';
 import '../models/light_config.dart';
 import '../models/light_state.dart';
@@ -42,6 +43,20 @@ class LightConnection extends ChangeNotifier {
   /// The firmware speaks a newer protocol than this app.
   bool get needsAppUpdate => (info?.proto ?? 0) > kProtoVersion;
 
+  /// The firmware has the free-point wave (protocol 2). Older firmware needs an update for it.
+  bool get supportsWave => (info?.proto ?? 0) >= kWaveProto;
+
+  /// The firmware has weekday waves, sun points, styles and shapes, the date
+  /// and time zone (protocol 3).
+  bool get supportsWeek => (info?.proto ?? 0) >= kWeekProto;
+
+  /// Today's sunrise and sunset as the light works them out.
+  SunTimes get sun => info?.sun ?? SunTimes.fallback;
+
+  /// Wave revision of the last wave read; a different `wq` in a notify means read again.
+  int _waveRev = -1;
+  bool _waveReading = false;
+
   /// Connect, pair, subscribe, read everything, set the clock.
   Future<void> connect() async {
     if (status == LinkStatus.connecting || status == LinkStatus.pairing || isOnline) return;
@@ -61,6 +76,7 @@ class LightConnection extends ChangeNotifier {
       _stateSub = stream.listen(_onState);
       await refresh();
       await syncClock();
+      if (supportsWeek) await readInfo(); // the date is known now: today's sun times
       _clockTimer?.cancel();
       _clockTimer = Timer.periodic(const Duration(hours: 6), (_) => syncClock());
       _set(LinkStatus.online);
@@ -84,12 +100,88 @@ class LightConnection extends ChangeNotifier {
     return 'Could not connect: $e';
   }
 
-  /// Read state, config and info again.
+  /// Read state, config, info and the wave again.
   Future<void> refresh() async {
-    _onState(await link.read(LcUuids.state));
-    config = Protocol.parseConfig(await link.read(LcUuids.config)) ?? config;
     info = Protocol.parseInfo(await link.read(LcUuids.info)) ?? info;
+    _onState(await link.read(LcUuids.state));
+    final c = Protocol.parseConfig(await link.read(LcUuids.config));
+    if (c != null) config = supportsWave ? c.copyWith(waves: config?.waves ?? c.waves) : c;
+    if (supportsWave) await _readWaveOnConnect();
     _notify();
+  }
+
+  /// The phone may still have the light's service list from older firmware,
+  /// without `wave`: then clear the cache, look again and retry once. A light
+  /// whose wave still can't be read stays connected; only the wave editor can't
+  /// save to it.
+  Future<void> _readWaveOnConnect() async {
+    try {
+      await readWave();
+      return;
+    } catch (e) {
+      debugPrint('Wave read failed ($e); clearing the GATT cache and trying again');
+    }
+    try {
+      await link.rediscover();
+      await readWave();
+    } catch (e) {
+      debugPrint('Wave still unreadable after rediscovery: $e');
+      _errors.add('Could not read the light wave. Turn Bluetooth off and on, then reconnect.');
+    }
+  }
+
+  /// Read the waves into [config]: 3 slots (protocol 3), or slot 0 (protocol 2).
+  Future<WaveWeek?> readWave() async {
+    if (!supportsWave) return config?.waves;
+    final rev = state?.waveRev ?? -1;
+    final n = supportsWeek ? WaveProgram.slots : 1;
+    var week = const WaveWeek([WaveProgram(), WaveProgram.unused, WaveProgram.unused]);
+    for (var i = 0; i < n; i++) {
+      final w = WaveProgram.decode(await link.read(LcUuids.waves[i]));
+      if (w == null) return null;
+      week = week.withSlot(i, w);
+    }
+    _waveRev = rev;
+    config = (config ?? LightConfig(name: '')).copyWith(waves: week);
+    _notify();
+    return week;
+  }
+
+  /// Save the wave of [slot] on the light. Waits for the write, then keeps it in
+  /// [config]. A protocol 2 light has only slot 0, and gets sun points at
+  /// 06:00/18:00-based times, smooth styles and breathing pulses.
+  Future<void> writeWave(WaveProgram w, {int slot = 0}) async {
+    if (!supportsWave) throw StateError('Update the light\'s firmware to use this wave.');
+    if (!supportsWeek && slot != 0) throw StateError('Update the light\'s firmware to use weekday waves.');
+    final bytes = supportsWeek ? w.encode() : w.encode(format: 1, sun: sun);
+    await _enqueue('wave$slot', LcUuids.waves[slot], bytes);
+    final cur = config ?? LightConfig(name: '');
+    config = cur.copyWith(waves: cur.waves.withSlot(slot, w));
+    _notify();
+  }
+
+  /// Save all wave slots (only slot 0 on a protocol 2 light).
+  Future<void> writeWaves(WaveWeek week) async {
+    for (var i = 0; i < (supportsWeek ? WaveProgram.slots : 1); i++) {
+      await writeWave(week[i], slot: i);
+    }
+  }
+
+  /// Apply a whole config (import, copy): the settings, then the waves on their
+  /// own characteristics. Firmware without the new wave keeps its own wave.
+  Future<void> applyConfig(LightConfig c, {bool withName = false}) async {
+    await send(Protocol.config(c, withName: withName));
+    if (supportsWave) await writeWaves(c.waves);
+    await reloadConfig();
+    if (supportsWeek) await readInfo();
+  }
+
+  /// Where the light is, for sunrise and sunset points (protocol 3). Null clears it.
+  Future<void> setLocation((double, double)? loc) async {
+    if (!supportsWeek) throw StateError('Update the light\'s firmware to use sunrise and sunset.');
+    await send(loc == null ? Protocol.clearLocation() : Protocol.location(loc.$1, loc.$2));
+    await reloadConfig();
+    await readInfo();
   }
 
   Future<DeviceInfo?> readInfo() async {
@@ -98,12 +190,25 @@ class LightConnection extends ChangeNotifier {
     return info;
   }
 
-  Future<void> syncClock() => send(Protocol.time(DateTime.now()));
+  /// Send the phone's time, with the date and time zone rule (older firmware
+  /// reads only the time of day).
+  Future<void> syncClock() {
+    String? tz;
+    try {
+      tz = posixTz();
+    } catch (_) {}
+    return send(Protocol.time(DateTime.now(), tz: tz));
+  }
 
   void _onState(Uint8List bytes) {
     final v = Protocol.parseStateOrError(bytes);
     if (v is LightState) {
       state = v;
+      // another phone (or a factory reset) changed the wave: read it again
+      if (supportsWave && v.waveRev >= 0 && _waveRev >= 0 && v.waveRev != _waveRev && !_waveReading) {
+        _waveReading = true;
+        readWave().catchError((_) => null).whenComplete(() => _waveReading = false);
+      }
       _notify();
     } else if (v is DeviceError) {
       _errors.add(v.message);
@@ -114,21 +219,25 @@ class LightConnection extends ChangeNotifier {
   // One write in flight per light. A command with a key replaces a waiting one
   // with the same key, so a dragged slider never piles up writes (same idea as
   // go()/run() in the web page of esp_32.ino).
-  final List<(String?, Map<String, dynamic>, Completer<void>)> _queue = [];
+  // Wave writes go through the same queue, so they stay in order with commands.
+  final List<(String?, String, Uint8List, Completer<void>)> _queue = [];
   bool _busy = false;
 
   /// Send one op. [key] marks a slider stream: only its latest value is kept.
-  Future<void> send(Map<String, dynamic> op, {String? key}) {
+  Future<void> send(Map<String, dynamic> op, {String? key}) =>
+      _enqueue(key, LcUuids.command, Protocol.encode(op));
+
+  Future<void> _enqueue(String? key, String characteristic, Uint8List bytes) {
     if (key != null) {
       final i = _queue.indexWhere((q) => q.$1 == key);
       if (i >= 0) {
         final old = _queue[i];
-        _queue[i] = (key, op, old.$3);
-        return old.$3.future;
+        _queue[i] = (key, characteristic, bytes, old.$4);
+        return old.$4.future;
       }
     }
     final c = Completer<void>();
-    _queue.add((key, op, c));
+    _queue.add((key, characteristic, bytes, c));
     _pump();
     return c.future;
   }
@@ -136,9 +245,9 @@ class LightConnection extends ChangeNotifier {
   Future<void> _pump() async {
     if (_busy || _queue.isEmpty) return;
     _busy = true;
-    final (_, op, done) = _queue.removeAt(0);
+    final (_, characteristic, bytes, done) = _queue.removeAt(0);
     try {
-      await link.write(LcUuids.command, Protocol.encode(op));
+      await link.write(characteristic, bytes);
       done.complete();
     } catch (e) {
       done.completeError(e);
@@ -149,7 +258,8 @@ class LightConnection extends ChangeNotifier {
 
   /// Read config again after a change (state notifies don't carry it).
   Future<LightConfig?> reloadConfig() async {
-    config = Protocol.parseConfig(await link.read(LcUuids.config)) ?? config;
+    final c = Protocol.parseConfig(await link.read(LcUuids.config));
+    if (c != null) config = supportsWave && config != null ? c.copyWith(waves: config!.waves) : c;
     _notify();
     return config;
   }
@@ -175,7 +285,7 @@ class LightConnection extends ChangeNotifier {
     _stateSub = null;
     _connSub = null;
     for (final q in _queue) {
-      if (!q.$3.isCompleted) q.$3.completeError(StateError('offline'));
+      if (!q.$4.isCompleted) q.$4.completeError(StateError('offline'));
     }
     _queue.clear();
     _busy = false;
