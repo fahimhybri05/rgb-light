@@ -170,8 +170,9 @@ object TimeSync {
 class TimeSyncReceiver : BroadcastReceiver() {
     companion object {
         private const val TAG = "LcTimeSync"
-        private const val RETRY_MS = 5 * 60_000L // one try per light per 5 minutes
-        private const val GIVE_UP_MS = 25_000L
+        private const val RETRY_MS = 60_000L // after a success: the same light at most once a minute
+        private const val FAIL_RETRY_MS = 20_000L // after a failure: try again after 20 s
+        private const val GIVE_UP_MS = 45_000L // under the 60 s a background receiver may run
     }
 
     @SuppressLint("MissingPermission")
@@ -219,6 +220,10 @@ class TimeSyncReceiver : BroadcastReceiver() {
             if (i >= due.size) return finish()
             TimeWriter(ctx.applicationContext, due[i]) { ok ->
                 Log.i(TAG, "${due[i].address}: ${if (ok) "clock set" else "failed"}")
+                // a failure must not block the light for 5 minutes: allow a new try soon
+                if (!ok) {
+                    prefs.edit().putLong(due[i].address, System.currentTimeMillis() - RETRY_MS + FAIL_RETRY_MS).apply()
+                }
                 main.post { next(i + 1) }
             }.start()
         }
@@ -226,22 +231,63 @@ class TimeSyncReceiver : BroadcastReceiver() {
     }
 }
 
-/** One short connection: request a larger MTU, write the time op, disconnect. */
+/**
+ * One short connection: request a larger MTU, write the time op, disconnect.
+ * Right after a light loses power the phone may still hold the old, dead link:
+ * the first connect then "succeeds" at once and the write is lost when the link
+ * times out. So a connection that drops before the write is confirmed is closed
+ * and made again, up to [ATTEMPTS] times.
+ */
 @SuppressLint("MissingPermission")
 private class TimeWriter(
     private val ctx: Context,
     private val device: BluetoothDevice,
     private val done: (Boolean) -> Unit,
 ) : BluetoothGattCallback() {
+    private companion object {
+        const val ATTEMPTS = 3
+        const val ATTEMPT_MS = 12_000L // one connect + write
+        const val PAUSE_MS = 1_500L // between attempts, so the stack drops the old link
+    }
+
     private var gatt: BluetoothGatt? = null
     private var over = false
     private var ok = false // the time was written
+    private var attempt = 0
+    // Steps done in this attempt. When another app (or this app's own UI) is on
+    // the same link, Android delivers some callbacks twice: each step runs once.
+    private var mtuDone = false
+    private var writeSent = false
     private val main = Handler(Looper.getMainLooper())
+    private val attemptTimeout = Runnable { retry() }
 
-    fun start() {
-        main.postDelayed({ end(ok) }, 15_000)
+    fun start() = connect()
+
+    private fun connect() {
+        attempt++
+        mtuDone = false
+        writeSent = false
+        main.postDelayed(attemptTimeout, ATTEMPT_MS)
         gatt = device.connectGatt(ctx, false, this, BluetoothDevice.TRANSPORT_LE)
-        if (gatt == null) end(false)
+        if (gatt == null) retry()
+    }
+
+    /** This attempt failed: close it and connect again, or give up. */
+    private fun retry() {
+        main.post {
+            if (over) return@post
+            if (ok) return@post end(true)
+            main.removeCallbacks(attemptTimeout)
+            gatt?.let {
+                try {
+                    it.disconnect()
+                    it.close()
+                } catch (_: Exception) {}
+            }
+            gatt = null
+            if (attempt >= ATTEMPTS) return@post end(false)
+            main.postDelayed({ if (!over) connect() }, PAUSE_MS)
+        }
     }
 
     private fun end(ok: Boolean) {
@@ -261,19 +307,23 @@ private class TimeWriter(
 
     override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
         if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-            g.requestMtu(185)
-        } else {
-            end(false)
+            if (g == gatt) g.requestMtu(185)
+        } else if (g == gatt) {
+            if (ok) end(true) else retry()
         }
     }
 
     override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-        if (!g.discoverServices()) end(false)
+        if (g != gatt || mtuDone) return
+        mtuDone = true
+        if (!g.discoverServices()) retry()
     }
 
     override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+        if (g != gatt || writeSent) return
         val ch = g.getService(TimeSync.SERVICE)?.getCharacteristic(TimeSync.COMMAND)
-        if (status != BluetoothGatt.GATT_SUCCESS || ch == null) return end(false)
+        if (status != BluetoothGatt.GATT_SUCCESS || ch == null) return retry()
+        writeSent = true
         val bytes = TimeSync.timeOp().toByteArray()
         val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             g.writeCharacteristic(ch, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothGatt.GATT_SUCCESS
@@ -284,11 +334,12 @@ private class TimeWriter(
             @Suppress("DEPRECATION")
             g.writeCharacteristic(ch)
         }
-        if (!started) end(false)
+        if (!started) retry()
     }
 
     override fun onCharacteristicWrite(g: BluetoothGatt, ch: BluetoothGattCharacteristic, status: Int) {
-        if (status != BluetoothGatt.GATT_SUCCESS) return end(false)
+        if (g != gatt || ok) return
+        if (status != BluetoothGatt.GATT_SUCCESS) return retry()
         ok = true
         // while connected anyway, read the state for the home-screen widgets
         val st = g.getService(TimeSync.SERVICE)?.getCharacteristic(TimeSync.STATE)
