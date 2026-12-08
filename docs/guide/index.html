@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Light Control: user guide</title>
+<style>
+@font-face { font-family: "Unbounded"; src: url("fonts/Unbounded.ttf") format("truetype"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "Atkinson"; src: url("fonts/Atkinson-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Atkinson"; src: url("fonts/Atkinson-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+
+:root {
+  --bg: #0a0a12;
+  --panel: #13121f;
+  --line: rgba(255,255,255,.09);
+  --text: #f4f3fa;
+  --muted: #a09fb8;
+  --brand: #8b7cff;
+  --amber: #ffb454;
+  --orb: #ff9a55;
+  --measure: 68ch;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.6 "Atkinson", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--brand); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; border-radius: 4px; }
+h1, h2, h3 { font-family: "Unbounded", system-ui, sans-serif; font-weight: 600; line-height: 1.2; letter-spacing: -.01em; }
+h2 { font-size: 1.75rem; margin: 0 0 .6em; }
+h3 { font-size: 1.12rem; margin: 2em 0 .5em; }
+p, ul, ol { max-width: var(--measure); }
+li { margin: .25em 0; }
+strong { color: #fff; }
+kbd, code { font: .9em/1 ui-monospace, "SF Mono", Menlo, monospace; background: rgba(255,255,255,.07); padding: .15em .4em; border-radius: 5px; }
+
+/* ---------- hero: the orb, the app's own signature ---------- */
+.hero {
+  position: relative; overflow: hidden;
+  padding: 88px 6vw 72px;
+  border-bottom: 1px solid var(--line);
+}
+.hero::before {
+  content: ""; position: absolute; width: 620px; height: 620px; right: -140px; top: -220px;
+  background: radial-gradient(circle at 40% 40%, #ffcf9f 0, var(--orb) 18%, rgba(255,112,64,.55) 36%, rgba(139,124,255,.18) 58%, transparent 70%);
+  filter: blur(8px); opacity: .9; pointer-events: none;
+}
+.hero-inner { position: relative; max-width: 1180px; margin: 0 auto; }
+.hero h1 { font-size: clamp(2.4rem, 6vw, 4.6rem); margin: 0 0 .25em; font-weight: 700; }
+.hero .lede { font-size: 1.25rem; color: #dcdbe8; max-width: 44ch; margin: 0 0 1.4em; }
+.facts { display: flex; flex-wrap: wrap; gap: 10px; padding: 0; margin: 0; list-style: none; max-width: none; }
+.facts li { margin: 0; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: .92rem; background: rgba(10,10,18,.55); }
+
+/* ---------- layout ---------- */
+.layout { max-width: 1180px; margin: 0 auto; padding: 0 6vw; display: grid; grid-template-columns: 220px minmax(0,1fr); gap: 56px; }
+nav.toc { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow: auto; padding: 40px 0; }
+nav.toc p { font-family: "Unbounded"; font-size: .8rem; color: var(--muted); margin: 0 0 12px; }
+nav.toc ol { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+nav.toc li { margin: 0; }
+nav.toc a { display: block; padding: 6px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: .95rem; }
+nav.toc a:hover { color: var(--text); background: rgba(255,255,255,.05); }
+main { padding: 40px 0 120px; min-width: 0; }
+section { padding: 48px 0 24px; border-bottom: 1px solid var(--line); }
+section:last-of-type { border-bottom: 0; }
+.intro { color: #dcdbe8; font-size: 1.08rem; }
+
+/* ---------- screenshots ---------- */
+.shots { display: flex; flex-wrap: wrap; gap: 28px; margin: 28px 0 8px; }
+figure { margin: 0; width: 250px; }
+figure.wide { width: min(100%, 640px); }
+figure.widget { width: min(100%, 420px); }
+figure a { display: block; border-radius: 26px; overflow: hidden; border: 1px solid var(--line); background: #000; box-shadow: 0 18px 50px -24px rgba(0,0,0,.9); }
+figure.wide a, figure.widget a { border-radius: 16px; }
+figure img { display: block; width: 100%; height: auto; }
+figcaption { font-size: .9rem; color: var(--muted); margin-top: 10px; line-height: 1.45; }
+
+/* side-by-side text and one tall screenshot */
+.split { display: grid; grid-template-columns: minmax(0,1fr) 250px; gap: 40px; align-items: start; margin-top: 8px; }
+.split figure { width: 250px; }
+
+.note { max-width: var(--measure); border-left: 3px solid var(--amber); padding: 10px 16px; margin: 20px 0; background: rgba(255,180,84,.06); border-radius: 0 10px 10px 0; color: #e9e3d6; }
+.note.info { border-color: var(--brand); background: rgba(139,124,255,.07); color: #dedbf6; }
+table { border-collapse: collapse; margin: 16px 0; max-width: var(--measure); width: 100%; font-size: .96rem; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 400; }
+dl { max-width: var(--measure); margin: 12px 0; }
+dt { font-weight: 700; margin-top: 14px; }
+dd { margin: 2px 0 0; color: #d6d5e2; }
+footer { max-width: 1180px; margin: 0 auto; padding: 32px 6vw 64px; color: var(--muted); font-size: .9rem; border-top: 1px solid var(--line); }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; gap: 0; }
+  nav.toc { position: static; max-height: none; padding: 24px 0 0; }
+  nav.toc ol { columns: 2; }
+  .split { grid-template-columns: 1fr; }
+  figure, .split figure { width: calc(50% - 14px); }
+  figure.wide, figure.widget { width: 100%; }
+}
+@media (max-width: 480px) {
+  body { font-size: 16px; }
+  .hero { padding-top: 56px; }
+  nav.toc ol { columns: 1; }
+  figure, .split figure { width: 100%; max-width: 320px; }
+}
+@media print {
+  body { background: #fff; color: #000; }
+  .hero::before, nav.toc { display: none; }
+  .layout { display: block; }
+  section { break-inside: avoid-page; }
+}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <h1>Light Control</h1>
+    <p class="lede">Run your RGB lights from your phone over Bluetooth: color, a daylight wave for every day, schedules, groups, scenes and an aquarium mode for fish and plant tanks.</p>
+    <ul class="facts">
+      <li>Android app, iOS planned</li>
+      <li>ESP32-C3 lights, firmware 2.2.2</li>
+      <li>Bluetooth only, no Wi-Fi or account</li>
+      <li>Up to 3 phones per light</li>
+    </ul>
+  </div>
+</header>
+
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <p>Contents</p>
+  <ol>
+    <li><a href="#start">Getting started</a></li>
+    <li><a href="#home">Home screen</a></li>
+    <li><a href="#light">The light page</a></li>
+    <li><a href="#color">Color, mix and presets</a></li>
+    <li><a href="#routines">Schedule</a></li>
+    <li><a href="#wave">The light wave</a></li>
+    <li><a href="#editor">Wave editor</a></li>
+    <li><a href="#groups">Groups</a></li>
+    <li><a href="#scenes">Scenes</a></li>
+    <li><a href="#aquarium">Aquarium mode</a></li>
+    <li><a href="#widgets">Home-screen widgets</a></li>
+    <li><a href="#device">Device settings</a></li>
+    <li><a href="#firmware">Firmware updates</a></li>
+    <li><a href="#settings">App settings and backup</a></li>
+    <li><a href="#clock">The light's clock</a></li>
+    <li><a href="#help">Troubleshooting</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<!-- ======================================================= -->
+<section id="start">
+  <h2>Getting started</h2>
+  <p class="intro">Each light is a small ESP32-C3 board that drives a red, green and blue LED channel. It keeps its own settings and runs its own schedule and wave, so the phone is only needed to change things. The app talks to it over Bluetooth Low Energy; there is no Wi-Fi network, cloud or account.</p>
+
+  <div class="split">
+    <div>
+      <h3>Add a light</h3>
+      <ol>
+        <li>Power the light and keep the phone within a few meters of it.</li>
+        <li>On the home screen, tap the round <strong>+</strong> button. The app looks for lights nearby and lists each one with its color and signal strength.</li>
+        <li>Tap the light. Android asks for the pairing PIN: a new light uses <kbd>123456</kbd>.</li>
+        <li>Give the light a name. It is now saved in the app and connects by itself each time the app opens.</li>
+      </ol>
+      <p>A light that is already in the app shows <strong>Added</strong> in the list. Bluetooth permission is asked the first time; on Android 11 and older, location permission too, because those versions need it to scan.</p>
+      <div class="note info">Change the PIN after adding a light (Device page, <strong>Change PIN</strong>), so nobody nearby can pair with it.</div>
+    </div>
+    <figure><a href="img/add-light.webp"><img src="img/add-light.webp" alt="Add a light screen: step 1 of 3, looking for lights nearby, with Test light listed as Added" loading="lazy"></a><figcaption>Step 1 of 3: lights nearby, each with its own color.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="home">
+  <h2>Home screen</h2>
+  <div class="split">
+    <div>
+      <p>Every light is a tile: a glowing orb in the light's color now, its name, the brightness in force and what it is doing (for example <em>48 % · Wave</em>), a bar for the brightness and a power button. Tap the tile to open the light; tap the power button to switch it on or off.</p>
+      <ul>
+        <li><strong>All off</strong> at the top turns every light off at once.</li>
+        <li>The row under the greeting filters the tiles: <strong>All lights</strong>, then one chip per group, then <strong>New group</strong>.</li>
+        <li>A light that is out of reach shows that on its tile; the app keeps trying to reconnect.</li>
+      </ul>
+      <p>The bar at the bottom switches between <strong>Home</strong>, <strong>Scenes</strong>, <strong>Routines</strong> (schedules and waves of all lights) and <strong>Settings</strong>.</p>
+    </div>
+    <figure><a href="img/home.webp"><img src="img/home.webp" alt="Home screen with the greeting, All off button, group chips and a Test light tile at 48 percent following its wave" loading="lazy"></a><figcaption>One tile per light, in its live color.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="light">
+  <h2>The light page</h2>
+  <p class="intro">The top of the page stays in place on every tab. The color ring shows the hue; the orb in it shows the color the light gives now. Next to it are the brightness in force and a status line, such as <em>Following daylight wave</em>, <em>Off · tap orb to turn on</em> or <em>Feeding light · 12 min left</em>.</p>
+  <ul>
+    <li><strong>Drag the ring</strong> to change the hue.</li>
+    <li><strong>Tap the orb</strong>, or the <strong>On/Off</strong> button at the top right, to switch the light.</li>
+    <li>Five tabs below: <strong>Color</strong>, <strong>Mix</strong>, <strong>Presets</strong>, <strong>Routines</strong> and <strong>Device</strong>.</li>
+  </ul>
+</section>
+
+<!-- ======================================================= -->
+<section id="color">
+  <h2>Color, mix and presets</h2>
+
+  <h3>Color</h3>
+  <p><strong>Brightness</strong>, <strong>Hue</strong> and <strong>Saturation</strong> sliders, then ready colors: <strong>Whites</strong> from Candle (2000 K) to Daylight (5500 K), and <strong>Atmosphere</strong> colors such as Amber, Coral, Ocean and UV. Moving the brightness while a wave runs pauses the wave until midnight; the slider says so.</p>
+  <div class="shots">
+    <figure><a href="img/light-color.webp"><img src="img/light-color.webp" alt="Color tab with brightness, hue and saturation sliders" loading="lazy"></a><figcaption>Sliders. The note under brightness explains the wave pause.</figcaption></figure>
+    <figure><a href="img/light-color-2.webp"><img src="img/light-color-2.webp" alt="Color tab scrolled: Whites from Candle to Daylight and Atmosphere colors" loading="lazy"></a><figcaption>Whites by color temperature, and atmosphere colors.</figcaption></figure>
+  </div>
+
+  <h3>Mix</h3>
+  <p>Set the red, green and blue channels one by one, from 0 to 100 %. The switch next to each channel turns that LED channel off without losing its level, which is handy when one color of the strip is not wanted at all.</p>
+
+  <h3>Presets</h3>
+  <p>Four saved looks, each a color and a brightness. <strong>Tap</strong> a preset to use it; <strong>long-press</strong> it, or tap <strong>Save</strong>, to store the light's current look in that slot. Using a preset pauses the wave until midnight. The schedule can also switch presets at set times.</p>
+  <div class="shots">
+    <figure><a href="img/light-mix.webp"><img src="img/light-mix.webp" alt="Mix tab with red at 100 percent and green and blue at 0, each with a switch" loading="lazy"></a><figcaption>Mix: one slider and switch per channel.</figcaption></figure>
+    <figure><a href="img/light-presets.webp"><img src="img/light-presets.webp" alt="Presets tab with four preset orbs: green, red, blue and violet" loading="lazy"></a><figcaption>Presets 1 to 4.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="routines">
+  <h2>Schedule</h2>
+  <div class="split">
+    <div>
+      <p>The <strong>Routines</strong> tab has two parts: <strong>Schedule</strong> and <strong>Light wave</strong>.</p>
+      <dl>
+        <dt>Every day</dt>
+        <dd>Turn <strong>Turn on and off by itself</strong> on, then set <strong>On at</strong> and <strong>Off at</strong>. The light does this alone, with or without a phone nearby.</dd>
+        <dt>Presets at a time</dt>
+        <dd>Each of the four presets can start at its own time of day; switch the ones you want on.</dd>
+      </dl>
+      <p>When the off time and a preset fall in the same minute, the off time wins. Times follow the phone's time zone, daylight saving included. The <strong>Routines</strong> page in the bottom bar lists every light with its schedule and wave at a glance.</p>
+    </div>
+    <figure><a href="img/routines-schedule.webp"><img src="img/routines-schedule.webp" alt="Schedule with on and off times and presets at set times" loading="lazy"></a><figcaption>Daily on/off and preset times.</figcaption></figure>
+  </div>
+  <div class="shots">
+    <figure><a href="img/routines-overview.webp"><img src="img/routines-overview.webp" alt="Routines page listing Test light: daily schedule off, wave of 9 points with colors" loading="lazy"></a><figcaption>Routines in the bottom bar: all lights at a glance.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="wave">
+  <h2>The light wave</h2>
+  <div class="split">
+    <div>
+      <p>The wave is a shape for the day: how bright the light is, and optionally which color, at each moment. The light follows it by itself, smoothly, from one point to the next. It is how a tank gets a slow sunrise, a bright midday and a blue evening without anyone touching a button.</p>
+      <p>The <strong>Light wave</strong> part of the Routines tab shows a summary:</p>
+      <ul>
+        <li>today's curve in its colors, with a dot for now;</li>
+        <li>what the wave does and how many hours of light it gives a day;</li>
+        <li>the brightness right now, and <strong>Running</strong> or <strong>Paused · Resume</strong>;</li>
+        <li><strong>Open wave editor</strong>.</li>
+      </ul>
+      <p>A manual brightness change or a preset pauses the wave until midnight, then it carries on by itself. <strong>Resume</strong> brings it back at once.</p>
+    </div>
+    <figure><a href="img/routines-wave.webp"><img src="img/routines-wave.webp" alt="Light wave summary: curve, running, 15 hours 53 minutes of light, now 49 percent, Open wave editor, Algae control card" loading="lazy"></a><figcaption>The wave summary, with the algae control card below it.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="editor">
+  <h2>Wave editor</h2>
+  <p class="intro">The editor keeps the chart at the top and puts everything else in three tabs: <strong>Points</strong>, <strong>Pulses</strong> and <strong>Templates</strong>. Nothing reaches the light until you tap <strong>Save</strong>; <strong>Undo</strong> and <strong>Redo</strong> sit in the top bar.</p>
+
+  <div class="shots">
+    <figure><a href="img/editor-points.webp"><img src="img/editor-points.webp" alt="Wave editor: day chips, now line, chart with nine points, Points tab with toggles and point list" loading="lazy"></a><figcaption>The editor. The chart stays on top.</figcaption></figure>
+    <figure><a href="img/editor-points-2.webp"><img src="img/editor-points-2.webp" alt="Point list from 6:30 AM to 10 PM, and the sunrise and sunset card" loading="lazy"></a><figcaption>Point list and today's sunrise and sunset.</figcaption></figure>
+  </div>
+
+  <h3>Days</h3>
+  <p>A light can hold up to three waves, each for its own days, for example one for weekdays and one for the weekend. The chips at the top switch between them; <strong>Other days</strong> starts a new one. <strong>Days</strong> opens a sheet with the seven days: a day you take for this wave leaves the wave that had it.</p>
+
+  <h3>The chart</h3>
+  <ul>
+    <li><strong>Drag</strong> a point to move it in time and brightness; <strong>double-tap</strong> to add one.</li>
+    <li>Zoom in and out with the buttons under the chart, or fit the whole day.</li>
+    <li>The line under the chart says how many hours of light the wave gives.</li>
+    <li><strong>Play day</strong> runs the whole day on the chart in a few seconds. With <strong>Preview on the light</strong> (menu at the top right), the light plays it too.</li>
+    <li>The <strong>⤢</strong> button opens the chart full screen, sideways, for precise work. It has its own point bar: previous and next point, time and brightness in steps of one, color, and delete.</li>
+  </ul>
+  <div class="shots">
+    <figure class="wide"><a href="img/editor-full.webp"><img src="img/editor-full.webp" alt="Full-screen sideways chart with time, brightness, Play day, undo and redo" loading="lazy"></a><figcaption>Full-screen chart, turned sideways.</figcaption></figure>
+  </div>
+
+  <h3>Points</h3>
+  <p><strong>The wave sets</strong> chooses what the wave controls: <strong>Brightness</strong>, <strong>Color</strong>, or both (and <strong>Moon</strong> in aquarium mode). Then <strong>Add at now</strong> places a point at the current time, and <strong>Add point</strong> places one in the middle of the longest gap. A wave holds up to 48 points.</p>
+  <p>Tap a point in the list to edit it:</p>
+  <dl>
+    <dt>Clock, Sunrise or Sunset</dt>
+    <dd>A point can sit at a time of day, or at an offset from sunrise or sunset, so the wave follows the seasons. Sun times need the light's location (menu, <strong>Light location</strong>); the card at the bottom of the list shows today's times.</dd>
+    <dt>Time, to the second</dt>
+    <dd>Hour, minute and second wheels, with AM/PM on the 12-hour clock.</dd>
+    <dt>Brightness and color</dt>
+    <dd>A brightness slider, quick colors, and hue and saturation.</dd>
+    <dt>To the next point</dt>
+    <dd><strong>Smooth</strong> curves into the next point, <strong>Straight</strong> goes in a line, <strong>Hold</strong> keeps this level until the next point, then jumps.</dd>
+  </dl>
+  <div class="shots">
+    <figure><a href="img/editor-point.webp"><img src="img/editor-point.webp" alt="Point 5 of 9: Clock, Sunrise, Sunset, and time wheels at 12:00:00 PM" loading="lazy"></a><figcaption>Point editor: when.</figcaption></figure>
+    <figure><a href="img/editor-point-2.webp"><img src="img/editor-point-2.webp" alt="Point editor: hue, saturation, Smooth, Straight, Hold and Delete point" loading="lazy"></a><figcaption>Point editor: color and the way to the next point.</figcaption></figure>
+    <figure><a href="img/editor-days.webp"><img src="img/editor-days.webp" alt="Days for this wave sheet with Mo to Su" loading="lazy"></a><figcaption>Which days this wave runs.</figcaption></figure>
+  </div>
+
+  <h3>Pulses</h3>
+  <p>A pulse makes the brightness rise and fall inside a time window, on top of the wave: <strong>Breathe</strong>, <strong>Ramp</strong>, <strong>Candle</strong>, <strong>Blink</strong> or <strong>Heartbeat</strong>, with its own low and high level and speed. A wave can have up to four; where windows overlap, the first one wins. Switch a pulse off to keep it for later.</p>
+
+  <h3>Templates</h3>
+  <p>Ready shapes to start from. Tap one to load it, then adjust and save. With aquarium mode off the editor offers everyday shapes in two groups, <strong>Every day</strong> (Daylight, Sunrise to sunset, Sleep and wake, Focus hours…) and <strong>Mood</strong> (Candle evening, Fireplace, Aurora, Ocean…). Your own shapes appear under <strong>Yours</strong>: save the current wave with <strong>Save this wave as a template</strong>, and long-press one to copy, rename or delete it.</p>
+  <div class="shots">
+    <figure><a href="img/editor-pulses.webp"><img src="img/editor-pulses.webp" alt="Pulses tab with Pulse 1, breathe from 8 PM to 11 PM every 4 seconds, switched off" loading="lazy"></a><figcaption>Pulses: a breathing evening, switched off.</figcaption></figure>
+    <figure><a href="img/editor-templates.webp"><img src="img/editor-templates.webp" alt="Templates tab: Every day group with Daylight and Sunrise to sunset" loading="lazy"></a><figcaption>Everyday templates.</figcaption></figure>
+  </div>
+  <p>The menu at the top right also has <strong>Undo all changes</strong>, <strong>Remove all points</strong> and <strong>How the wave works</strong>.</p>
+</section>
+
+<!-- ======================================================= -->
+<section id="groups">
+  <h2>Groups</h2>
+  <p>A group controls several lights at once, for example all lights of one tank or one room. Tap <strong>New group</strong> on the home screen, give it a name and tick its lights. Its chip then opens a panel:</p>
+  <ul>
+    <li><strong>All on</strong> and <strong>All off</strong>, one <strong>Brightness</strong> slider and quick colors;</li>
+    <li><strong>Each light's own presets</strong> 1 to 4;</li>
+    <li><strong>Same wave on all</strong> copies one wave or template to every light, and <strong>Resume</strong> restarts their waves;</li>
+    <li><strong>Feed all</strong> in aquarium mode.</li>
+  </ul>
+  <p>Commands go to every light in parallel. A light that could not be reached is named under the panel. The pencil edits the name and members, or deletes the group (the lights stay).</p>
+  <div class="shots">
+    <figure><a href="img/group-new.webp"><img src="img/group-new.webp" alt="New group sheet with a name field and a list of lights to tick" loading="lazy"></a><figcaption>New group.</figcaption></figure>
+    <figure><a href="img/group.webp"><img src="img/group.webp" alt="Group panel for Living room: All on, All off, brightness, colors, presets, Same wave on all and Resume" loading="lazy"></a><figcaption>The group panel.</figcaption></figure>
+    <figure><a href="img/group-edit.webp"><img src="img/group-edit.webp" alt="Edit group sheet with name, member lights, Delete group and Save group" loading="lazy"></a><figcaption>Edit or delete a group.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="scenes">
+  <h2>Scenes</h2>
+  <p>A scene remembers how your lights look right now: color, brightness, channels and on/off, for the lights you choose. One tap brings the look back. Tap <strong>New scene</strong>, name it and pick the lights. The <strong>⋮</strong> menu on a scene updates it from the current look or deletes it.</p>
+  <div class="shots">
+    <figure><a href="img/scenes.webp"><img src="img/scenes.webp" alt="Scenes page, empty: No scenes yet" loading="lazy"></a><figcaption>No scenes yet.</figcaption></figure>
+    <figure><a href="img/scene-new.webp"><img src="img/scene-new.webp" alt="Save current look sheet with a name and the lights in this scene" loading="lazy"></a><figcaption>Save the current look.</figcaption></figure>
+    <figure><a href="img/scene-menu.webp"><img src="img/scene-menu.webp" alt="Evening scene with the menu: Update from current look, Delete scene" loading="lazy"></a><figcaption>A scene and its menu.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="aquarium">
+  <h2>Aquarium mode</h2>
+  <p class="intro">Turn on <strong>Aquarium mode</strong> in Settings for fish and planted tanks. It adds the tools below; with it off, Light Control is a plain RGB light app. The switch is remembered when the app closes. A feed or algae control that is already running always shows its Stop button, whatever the mode.</p>
+
+  <div class="shots">
+    <figure><a href="img/settings-aquarium.webp"><img src="img/settings-aquarium.webp" alt="Settings with Aquarium mode switched on" loading="lazy"></a><figcaption>Aquarium mode in Settings.</figcaption></figure>
+    <figure><a href="img/aq-light.webp"><img src="img/aq-light.webp" alt="Light page with the Feed button under the status line" loading="lazy"></a><figcaption>The Feed button on the light page.</figcaption></figure>
+    <figure><a href="img/aq-feed.webp"><img src="img/aq-feed.webp" alt="Feeding light sheet: 5, 10, 15, 30 or 60 minutes, brightness, Start feeding light" loading="lazy"></a><figcaption>Feeding light.</figcaption></figure>
+  </div>
+
+  <h3>Feeding light</h3>
+  <p><strong>Feed</strong> holds the light at a set brightness for 5 to 60 minutes while the fish eat, even if it was off, then returns to its wave by itself. The status line counts down (<em>Feeding light · 12 min left</em>) and the button turns into <strong>Stop feeding</strong>. The length and brightness you pick are remembered. Groups have <strong>Feed all</strong>.</p>
+
+  <h3>Algae control</h3>
+  <p>Less light starves algae. <strong>Algae control</strong>, on the Light wave summary, lowers all light, wave and manual, by 10, 20, 30 or 50 % for 3, 7, 10, 14 or 21 days, then goes back to normal by itself. The card shows how many days are left and has <strong>Stop</strong>. The light keeps the end date, so it carries on without the phone.</p>
+
+  <h3>Hours of light</h3>
+  <p>The editor and the summary show how many hours of light a wave gives a day (time above 5 %). In aquarium mode more than 8 hours turns the line amber: <em>over 8 h can grow algae in planted tanks</em>.</p>
+
+  <h3>Moonlight</h3>
+  <p>The <strong>Moon</strong> toggle in the editor lets the night follow the moon: levels of 10 % or less are scaled by how much of the moon is lit, dark at new moon and full at full moon, and between 10 and 20 % the curve blends back. A line under the toggles shows tonight's moon.</p>
+
+  <h3>Aquarium templates</h3>
+  <p>The editor's templates switch to tank shapes, each with a slow dawn and dusk because fish startle when a light switches on at once:</p>
+  <table>
+    <tr><th>Group</th><th>Templates</th></tr>
+    <tr><td>Planted tanks</td><td>Low-tech planted, High-tech CO₂, Siesta, Red plants, New tank (shorter days while the tank cycles). Planted days stay within 6 to 8 hours.</td></tr>
+    <tr><td>Fish tanks</td><td>Community tank, Shrimp and nano, Blackwater, African cichlids, Night viewing</td></tr>
+    <tr><td>Reef and special</td><td>Reef blue, Follow the sun (points tied to sunrise and sunset), Afternoon storm (with lightning pulses)</td></tr>
+  </table>
+  <div class="shots">
+    <figure><a href="img/aq-editor.webp"><img src="img/aq-editor.webp" alt="Wave editor in aquarium mode: amber line over 8 hours of light, Brightness, Color and Moon toggles" loading="lazy"></a><figcaption>The amber photoperiod warning and the Moon toggle.</figcaption></figure>
+    <figure><a href="img/aq-templates.webp"><img src="img/aq-templates.webp" alt="Aquarium templates: Planted tanks group" loading="lazy"></a><figcaption>Planted-tank templates.</figcaption></figure>
+    <figure><a href="img/aq-templates-2.webp"><img src="img/aq-templates-2.webp" alt="Aquarium templates: Blackwater, African cichlids, Night viewing" loading="lazy"></a><figcaption>Fish-tank templates.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="widgets">
+  <h2>Home-screen widgets</h2>
+  <p>Two Android widgets, both in your launcher's widget list under Light Control. When you add one, it asks which light or group it controls; long-press it later to pick again. They work with the app closed: a tap connects to the light, sends the command, reads the new state back and disconnects, which takes a few seconds.</p>
+  <dl>
+    <dt>Light Control (4×2)</dt>
+    <dd>The orb in the light's color, the name and a live status (<em>On · 48 %</em>, <em>Off</em>, <em>2 of 3 on</em>, <em>Out of reach</em>). Buttons: <strong>On</strong>, <strong>Off</strong>, <strong>−</strong> and <strong>+</strong> (10 % steps; this pauses the wave, as in the app), <strong>Wave</strong> (resume), presets <strong>1–4</strong>, and <strong>Feed</strong> in aquarium mode. Tap the name to open the app.</dd>
+    <dt>Light Control power (1×1)</dt>
+    <dd>One round button in the light's color, dim when off. A tap switches the light; for a group, all off when any is on, otherwise all on.</dd>
+  </dl>
+  <div class="shots">
+    <figure class="widget"><a href="img/widgets.webp"><img src="img/widgets.webp" alt="Home screen with the 4 by 2 Light Control widget and the 1 by 1 power widget, both orange" loading="lazy"></a><figcaption>Both widgets, here in aquarium mode with the Feed button.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="device">
+  <h2>Device settings</h2>
+  <p>The <strong>Device</strong> tab of a light:</p>
+  <dl>
+    <dt>Name</dt><dd>Rename the light (up to 20 characters); the name is stored on the light, so other phones see it too.</dd>
+    <dt>Find this light</dt><dd>It blinks white for 3 seconds.</dd>
+    <dt>Copy settings to other lights</dt><dd>Sends this light's presets, schedule and light wave to other connected lights. Their names stay as they are.</dd>
+    <dt>Change PIN</dt><dd>A new 6-digit pairing PIN. Other phones paired with the light must pair again.</dd>
+    <dt>Update firmware</dt><dd>See <a href="#firmware">Firmware updates</a>.</dd>
+    <dt>About this light</dt><dd>Firmware and protocol version, time running, the reason for the last restart, the light's clock, phones connected, Bluetooth address and free memory.</dd>
+    <dt>Restore factory settings</dt><dd>After a confirmation: default color, presets, schedule and wave, no location, no algae control, and the default name. The pairing PIN stays.</dd>
+    <dt>Forget this light</dt><dd>Removes it from the app; the light keeps its settings.</dd>
+  </dl>
+  <div class="shots">
+    <figure><a href="img/light-device.webp"><img src="img/light-device.webp" alt="Device tab: Name, Find this light, Copy settings, Change PIN, Update firmware" loading="lazy"></a><figcaption>Device tab.</figcaption></figure>
+    <figure><a href="img/light-device-2.webp"><img src="img/light-device-2.webp" alt="About this light: firmware 2.2.2, running for 10 minutes, last restart Power On, clock, phones connected, address, free memory" loading="lazy"></a><figcaption>About this light, factory reset and forget.</figcaption></figure>
+    <figure><a href="img/pin.webp"><img src="img/pin.webp" alt="Change PIN dialog with a 6-digit field" loading="lazy"></a><figcaption>Change PIN.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="firmware">
+  <h2>Firmware updates</h2>
+  <div class="split">
+    <div>
+      <p>The app carries the latest firmware for the lights. <strong>Update firmware</strong> on the Device tab shows the installed and the new version; <strong>Install update</strong> sends it over Bluetooth. You can also pick a <code>.bin</code> file.</p>
+      <ul>
+        <li>It takes 2 to 4 minutes. The light keeps working until it restarts at the end.</li>
+        <li>The screen stays awake during the update; keep the phone near the light.</li>
+        <li>If anything goes wrong, the light keeps its current firmware. A new version that does not start properly is replaced by the old one automatically at the next restart.</li>
+      </ul>
+    </div>
+    <figure><a href="img/ota.webp"><img src="img/ota.webp" alt="Update firmware screen: installed 2.2.2, new 2.2.2 included with the app, Install update" loading="lazy"></a><figcaption>This light is already up to date.</figcaption></figure>
+  </div>
+</section>
+
+<!-- ======================================================= -->
+<section id="settings">
+  <h2>App settings and backup</h2>
+  <div class="shots">
+    <figure><a href="img/settings.webp"><img src="img/settings.webp" alt="Settings: theme, time format, aquarium mode, back up and move" loading="lazy"></a><figcaption>Settings.</figcaption></figure>
+    <figure><a href="img/settings-2.webp"><img src="img/settings-2.webp" alt="Settings scrolled: export, import, home-screen widgets and help" loading="lazy"></a><figcaption>Backup, widgets and help.</figcaption></figure>
+    <figure><a href="img/export.webp"><img src="img/export.webp" alt="Export settings: Everything or Chosen lights, Export and share" loading="lazy"></a><figcaption>Export.</figcaption></figure>
+  </div>
+  <dl>
+    <dt>Theme</dt><dd>Dark, Light or System.</dd>
+    <dt>Time format</dt><dd>24-hour or 12-hour (AM/PM), for every time the app shows. The lights themselves keep 24-hour time.</dd>
+    <dt>Aquarium mode</dt><dd>See <a href="#aquarium">Aquarium mode</a>.</dd>
+    <dt>Export settings</dt><dd>Everything, or chosen lights: their presets, schedules and waves, plus groups, scenes and your templates, in one file to share or keep.</dd>
+    <dt>Import settings</dt><dd>Reads a Light Control export file. It shows what is in it first, then either adds to what is here (lights, groups and scenes in the file are added or updated) or replaces it, and can write the saved settings to connected lights.</dd>
+  </dl>
+</section>
+
+<!-- ======================================================= -->
+<section id="clock">
+  <h2>The light's clock</h2>
+  <p>Schedules and waves need the time. The light has no battery for its clock, so the phone sets it: the time, the date and the time zone with its daylight saving rules.</p>
+  <ul>
+    <li>Every time the app connects, and every 6 hours while it stays connected.</li>
+    <li><strong>With the app closed (Android):</strong> after a power cut, or when a day has passed without a sync, the light asks for the time in its Bluetooth signal. The phone notices in the background and sets the clock within about a minute, without opening the app.</li>
+    <li>A restart without a power cut (an update, for example) keeps the clock.</li>
+  </ul>
+  <div class="note">After a power cut the light comes back with its saved color and on/off state, but its wave and schedule wait until a phone sets the clock. For background clock setting, keep Light Control's battery use on <strong>Unrestricted</strong> (Samsung: Settings, Apps, Light Control, Battery) and don't use <strong>Force stop</strong> on it.</div>
+</section>
+
+<!-- ======================================================= -->
+<section id="help">
+  <h2>Troubleshooting</h2>
+  <dl>
+    <dt>A light stays out of reach</dt>
+    <dd>Move closer, check its power, and turn the phone's Bluetooth off and on. A light serves up to 3 phones at once; a fourth cannot connect.</dd>
+    <dt>Forgot the PIN</dt>
+    <dd>Hold the BOOT button on the light's board for 8 seconds while it runs. Its small LED blinks, then it restarts with factory settings and PIN <kbd>123456</kbd>. Remove the old pairing from Android's Bluetooth settings, then add the light again.</dd>
+    <dt>Too many wrong PINs</dt>
+    <dd>After 3 failed pairing attempts the light refuses pairing for a minute, then longer after each further failure, up to an hour.</dd>
+    <dt>The wave is paused</dt>
+    <dd>A manual brightness change or a preset pauses it until midnight. Tap <strong>Resume</strong> on the wave summary, or <strong>Wave</strong> on the widget.</dd>
+    <dt>The wave or schedule did nothing after a power cut</dt>
+    <dd>The light had no clock yet. Open the app near the light, or wait for the phone to set it in the background (Android). See <a href="#clock">The light's clock</a>.</dd>
+    <dt>A feature is missing for one light</dt>
+    <dd>Older firmware lacks newer features: the wave tab then says which firmware the light runs, and Feed, algae control and moonlight need 2.2.1 or newer. Update it from the Device tab.</dd>
+  </dl>
+</section>
+
+</main>
+</div>
+
+<footer>
+  Light Control user guide. Screenshots from a Samsung Galaxy S24 Ultra with one light on firmware 2.2.2. For the protocol, firmware internals and app code, see <a href="../protocol.md">protocol.md</a>, <a href="../firmware.md">firmware.md</a> and <a href="../app/README.md">app/README.md</a>.
+  Fonts: Unbounded and Atkinson Hyperlegible, SIL Open Font License (<a href="fonts/OFL-Unbounded.txt">Unbounded</a>, <a href="fonts/OFL-Atkinson.txt">Atkinson</a>).
+</footer>
+
+</body>
+</html>

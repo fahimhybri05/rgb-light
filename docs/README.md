@@ -19,12 +19,13 @@ Light Control is a system of RGB lights on ESP32-C3 SuperMini boards, controlled
 | [protocol.md](protocol.md) | **The BLE protocol.** GATT layout, JSON payloads, commands, OTA. The contract both sides are built against. |
 | [firmware.md](firmware.md) | BLE firmware: build, flash, modules, saved data, security, factory reset |
 | [firmware-wifi.md](firmware-wifi.md) | The earlier Wi-Fi firmware (`esp_32.ino`), kept for reference |
+| [guide/index.html](guide/index.html) | User guide: every screen and feature, with screenshots |
 | [app/README.md](app/README.md) | The app: setup, build, run, project structure |
 | [app/ble.md](app/ble.md) | App BLE layer: link, connection, manager, OTA |
 | [app/data.md](app/data.md) | App data: models, store, export/import file format |
 | [app/screens.md](app/screens.md) | App screens and features, one by one |
 | [app/design.md](app/design.md) | Design system "Afterglow": dark/light tokens, type, brand logo & loader, orbs, glass components |
-| [app/widget.md](app/widget.md) | Home-screen widget |
+| [app/widget.md](app/widget.md) | Home-screen widgets (4×2 and 1×1) |
 | [testing.md](testing.md) | Automated tests and the hardware test checklist |
 | [light-control-plan.md](light-control-plan.md) | The original plan, with the status of each part |
 

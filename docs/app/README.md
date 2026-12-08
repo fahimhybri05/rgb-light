@@ -2,6 +2,8 @@
 
 Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/). It controls ESP32-C3 lights running the BLE firmware ([../firmware.md](../firmware.md)) over the protocol in [../protocol.md](../protocol.md).
 
+For users: the illustrated guide to every screen is [../guide/index.html](../guide/index.html).
+
 ## Features
 
 - Add lights by scanning and pairing with the light's PIN
