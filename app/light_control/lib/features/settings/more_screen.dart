@@ -70,6 +70,20 @@ class MoreScreen extends StatelessWidget {
             ),
             const SizedBox(height: Lc.s4),
             Panel(
+              title: 'Aquarium',
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Aquarium mode', style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
+                subtitle: Text(
+                  'Feeding light, algae control, moonlight and aquarium wave templates. Off: plain RGB light control.',
+                  style: LcText.small.copyWith(color: p.textSecondary),
+                ),
+                value: store.aquarium,
+                onChanged: store.setAquarium,
+              ),
+            ),
+            const SizedBox(height: Lc.s4),
+            Panel(
               title: 'Back up and move',
               child: Column(children: [
                 ListTile(

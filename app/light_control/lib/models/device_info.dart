@@ -18,6 +18,7 @@ class DeviceInfo {
   final String tz; // POSIX time zone rule
   final SunTimes sun; // today's, as the light works them out
   final (double, double)? loc; // latitude, longitude
+  final int? moon; // moon lit tonight, % (protocol 4)
 
   const DeviceInfo({
     required this.proto,
@@ -36,6 +37,7 @@ class DeviceInfo {
     this.tz = '',
     this.sun = SunTimes.fallback,
     this.loc,
+    this.moon,
   });
 
   static DeviceInfo fromJson(Map<String, dynamic> j) => DeviceInfo(
@@ -59,6 +61,7 @@ class DeviceInfo {
         loc: j['loc'] is List && (j['loc'] as List).length == 2
             ? (((j['loc'] as List)[0] as num).toDouble(), ((j['loc'] as List)[1] as num).toDouble())
             : null,
+        moon: (j['moon'] as num?)?.toInt(),
       );
 }
 

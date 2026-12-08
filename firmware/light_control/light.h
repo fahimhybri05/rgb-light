@@ -43,6 +43,7 @@ void loadState();
 void resetState();             // factory values for State (color, schedule, presets)
 void markDirty();
 void saveIfNeeded();
+void saveNow();                // write pending changes at once (before a restart)
 void usePreset(uint8_t i);
 void savePreset(uint8_t i);
 
@@ -60,6 +61,13 @@ void identifyTick();
 // pausing anything (the app's wave editor while a point is dragged). ms 0 ends it.
 void startPreview(uint8_t br, uint8_t r, uint8_t g, uint8_t b, uint32_t ms);
 bool previewActive();
+
+// Feeding: a set brightness for a while, then normal again (op "feed")
+void startFeed(uint8_t br, uint32_t ms);
+void stopFeed();
+bool feedActive();
+uint32_t feedLeftS();                // seconds left, 0 when not feeding
+void feedTick();
 void previewTick();
 
 // Color the light shows now: the wave's color when it sets one, else the stored one

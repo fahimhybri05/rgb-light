@@ -21,7 +21,7 @@ class LcUuids {
 }
 
 /// Highest protocol version this app understands.
-const int kProtoVersion = 3;
+const int kProtoVersion = 4;
 
 /// First protocol with the free-point wave (`wave` characteristic, `preview` op).
 const int kWaveProto = 2;
@@ -29,6 +29,9 @@ const int kWaveProto = 2;
 /// First protocol with weekday waves (3 slots), sun points, point styles, pulse
 /// shapes, the date and time zone in `time`, and the `loc` op.
 const int kWeekProto = 3;
+
+/// Feeding light (`feed` op, `fd` in state), firmware 2.2.1.
+const int kFeedProto = 4;
 const int kCompanyId = 0xFFFF;
 const int kDefaultPasskey = 123456;
 
@@ -101,6 +104,7 @@ class Protocol {
       waveSlot: n('ws', -2),
       waveRgb: j['wc'] is String ? int.tryParse(j['wc'] as String, radix: 16) : null,
       identifying: n('id', 0) == 1,
+      feedEnds: n('fd', 0) > 0 ? DateTime.now().add(Duration(seconds: n('fd', 0))) : null,
       presets: p,
     );
   }
@@ -195,6 +199,16 @@ class Protocol {
 
   static Map<String, dynamic> waveResume() => {'op': 'wave', 'resume': 1};
 
+  /// Feeding light: [bright] % for [minutes] (1-60), then normal again (protocol 4).
+  static Map<String, dynamic> feed(int minutes, int bright) =>
+      {'op': 'feed', 'min': minutes.clamp(1, 60), 'br': bright.clamp(0, 100)};
+  static Map<String, dynamic> feedStop() => {'op': 'feed', 'min': 0};
+
+  /// Algae control: all light [percent] lower for [days], then normal (protocol 4).
+  static Map<String, dynamic> dim(int percent, int days) =>
+      {'op': 'dim', 'pct': percent.clamp(1, 90), 'days': days.clamp(1, 60)};
+  static Map<String, dynamic> dimStop() => {'op': 'dim', 'pct': 0};
+
   /// Show [bright] % in [rgb] for [ms], without saving or pausing anything (protocol 2).
   /// ms 0 ends a preview early.
   static Map<String, dynamic> preview(int bright, {int? rgb, int ms = 1500}) =>
@@ -208,7 +222,20 @@ class Protocol {
     return {'op': 'config', ...m};
   }
 
-  static Map<String, dynamic> name(String n) => {'op': 'name', 'name': n};
+  static Map<String, dynamic> name(String n) => {'op': 'name', 'name': fitName(n)};
+
+  /// The light keeps at most 20 bytes of UTF-8: cut a longer name at a
+  /// whole character instead of having the light refuse it.
+  static String fitName(String n) {
+    n = n.trim();
+    var out = '';
+    for (final r in n.runes) {
+      final next = out + String.fromCharCode(r);
+      if (utf8.encode(next).length > 20) break;
+      out = next;
+    }
+    return out;
+  }
   static Map<String, dynamic> identify([int ms = 3000]) => {'op': 'identify', 'ms': ms};
   static Map<String, dynamic> pin(String pin) => {'op': 'pin', 'pin': pin};
   static Map<String, dynamic> factory() => {'op': 'factory'};

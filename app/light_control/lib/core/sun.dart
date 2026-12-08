@@ -11,10 +11,13 @@ import '../models/wave_program.dart' show SunTimes;
 SunTimes sunTimesFor(double lat, double lon, int y, int m, int d, {Duration Function(DateTime utc)? offsetAt}) {
   final day0 = DateTime.utc(y, m, d);
   final n = day0.difference(DateTime.utc(y, 1, 1)).inDays + 1;
-  final r = _utcHours(n, true, lat, lon), s = _utcHours(n, false, lat, lon);
+  final rr = _utcHours(n, true, lat, lon), ss = _utcHours(n, false, lat, lon);
+  final r = rr.h, s = ss.h;
   if (r == null || s == null) {
-    final summer = (lat > 0) == (m >= 4 && m <= 9);
-    return summer ? const SunTimes(0, 86399) : const SunTimes(43200, 43200);
+    // decided by the sun itself, not the month: near the poles a polar day
+    // can start before the equinox
+    final up = (rr.polar != 0 ? rr.polar : ss.polar) > 0;
+    return up ? const SunTimes(0, 86399) : const SunTimes(43200, 43200);
   }
   final off = offsetAt ?? (DateTime u) => u.toLocal().timeZoneOffset;
   int toLocal(double utcH) {
@@ -32,7 +35,8 @@ SunTimes sunToday(double lat, double lon) {
   return sunTimesFor(lat, lon, now.year, now.month, now.day);
 }
 
-double? _utcHours(int n, bool rising, double lat, double lon) {
+/// [polar]: 1 the sun stays up all day, -1 it stays down; [h] is then null.
+({double? h, int polar}) _utcHours(int n, bool rising, double lat, double lon) {
   const d2r = math.pi / 180;
   double mod(double a, double m) => a - m * (a / m).floorToDouble();
   final lngHour = lon / 15;
@@ -45,8 +49,8 @@ double? _utcHours(int n, bool rising, double lat, double lon) {
   final sinDec = 0.39782 * math.sin(l * d2r);
   final cosDec = math.cos(math.asin(sinDec));
   final cosH = (math.cos(90.833 * d2r) - sinDec * math.sin(lat * d2r)) / (cosDec * math.cos(lat * d2r));
-  if (cosH > 1 || cosH < -1) return null;
+  if (cosH > 1 || cosH < -1) return (h: null, polar: cosH < -1 ? 1 : -1);
   final h = (rising ? 360 - math.acos(cosH) / d2r : math.acos(cosH) / d2r) / 15;
   final tt = h + ra - 0.06571 * t - 6.622;
-  return mod(tt - lngHour, 24);
+  return (h: mod(tt - lngHour, 24), polar: 0);
 }

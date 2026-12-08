@@ -143,9 +143,16 @@ double pulseFactor(WavePulse pulse, int ms) {
 
 /// Brightness % the wave gives at [ms] after midnight, given the brightness
 /// set by hand. Same as waveBright() in the firmware.
-double waveBrightAt(WaveProgram w, int ms, int manualBright, [SunTimes sun = SunTimes.fallback]) {
+double waveBrightAt(WaveProgram w, int ms, int manualBright, [SunTimes sun = SunTimes.fallback, double? moon]) {
   var b = manualBright.toDouble();
-  if (w.curveOn && w.points.isNotEmpty) b = WaveCurve(w.points, sun).at(ms / 1000)!;
+  if (w.curveOn && w.points.isNotEmpty) {
+    b = WaveCurve(w.points, sun).at(ms / 1000)!;
+    if (w.moonOn && b < 20) {
+      // levels up to 10 % follow the moon, blending back to the curve by 20 %
+      final f = moon ?? moonLight(DateTime.now());
+      b *= b <= 10 ? f : f + (1 - f) * (b - 10) / 10;
+    }
+  }
   for (final u in w.pulses) {
     if (u.on && u.holds(ms ~/ 1000)) {
       b *= pulseFactor(u, ms);
@@ -153,6 +160,15 @@ double waveBrightAt(WaveProgram w, int ms, int manualBright, [SunTimes sun = Sun
     }
   }
   return b;
+}
+
+/// The moon's lit fraction at [at]: 0 at new moon, 1 at full. Same as
+/// moonLight() in the firmware (mean month from the new moon of 2000-01-06).
+double moonLight(DateTime at) {
+  final days = (at.toUtc().millisecondsSinceEpoch / 1000 - 947182440) / 86400;
+  var age = days % 29.530588853;
+  if (age < 0) age += 29.530588853;
+  return (1 - math.cos(2 * math.pi * age / 29.530588853)) / 2;
 }
 
 /// Light output, 0-1, for a brightness % along the CIE 1976 lightness curve:
@@ -164,6 +180,28 @@ double lightOutput(double percent) {
 }
 
 Color rgbColor(int rgb) => Color(0xFF000000 | rgb);
+
+/// Seconds a day the curve is brighter than [over] % (the photoperiod, with
+/// moonlight left out), sampled each minute. Null when the wave doesn't set
+/// brightness.
+int? lightSeconds(WaveProgram w, [SunTimes sun = SunTimes.fallback, double over = 5]) {
+  if (!w.curveOn || w.points.isEmpty) return null;
+  final c = WaveCurve(w.points, sun);
+  var lit = 0;
+  for (var s = 0; s < 86400; s += 60) {
+    if ((c.at(s.toDouble()) ?? 0) > over) lit += 60;
+  }
+  return lit;
+}
+
+/// Light a day as "7 h 30 min".
+String lightText(int seconds) {
+  final h = seconds ~/ 3600, m = seconds ~/ 60 % 60;
+  return m == 0 ? '$h h' : (h == 0 ? '$m min' : '$h h $m min');
+}
+
+/// Over this, planted tanks tend to grow algae.
+const kAlgaeLightSeconds = 8 * 3600;
 
 /// Minutes after midnight in the app's clock format: "18:30", or "6:30 PM".
 /// [compact] gives "6 PM" for a whole hour on the 12-hour clock (chart labels).

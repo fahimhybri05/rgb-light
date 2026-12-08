@@ -37,7 +37,7 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
 cd app/light_control
 flutter pub get
 flutter analyze          # no issues expected
-flutter test             # 83 tests
+flutter test             # 103 tests
 flutter run              # on a USB-connected phone
 flutter build apk --release
 ```

@@ -176,13 +176,17 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     if (!mounted) return;
 
     final mac = conn.info?.mac ?? '';
-    final twin = scope.store.lightByMac(mac);
-    if (twin != null && twin.id != id) scope.store.removeLight(twin.id);
+    // An entry for the same light under another id (an imported one, or the
+    // same light added before): this one takes its place. Groups and scenes
+    // go by MAC, so they carry over.
+    final twin = mac.isEmpty ? null : scope.store.lights.where((l) => l.mac == mac && l.id != id).firstOrNull;
+    if (twin != null) scope.store.replaceLightId(twin.id);
 
     setState(() => _step = 3);
     final current = conn.config?.name ?? f.name;
     final result = await _askNameAndGroup(initialName: twin?.name ?? current, conn: conn);
-    final finalName = (result.name == null || result.name!.isEmpty) ? current : result.name!;
+    final picked = Protocol.fitName(result.name ?? '');
+    final finalName = picked.isEmpty ? current : picked;
 
     scope.store.upsertLight((scope.store.lightById(id) ??
             KnownLight(id: id, mac: mac, name: finalName, addedAt: DateTime.now().millisecondsSinceEpoch))
@@ -198,7 +202,9 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
     if (finalName != current) {
       try {
         await conn.send(Protocol.name(finalName));
-      } catch (_) {}
+      } catch (_) {
+        if (mounted) toast(context, 'The light did not take the new name.');
+      }
     }
     if (twin?.config != null) {
       try {

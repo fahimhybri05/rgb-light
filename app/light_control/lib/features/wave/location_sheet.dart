@@ -62,6 +62,7 @@ class _LocationSheetState extends State<_LocationSheet> {
           await Geolocator.getCurrentPosition(
             locationSettings: const LocationSettings(accuracy: LocationAccuracy.low, timeLimit: Duration(seconds: 20)),
           );
+      if (!mounted) return; // the sheet closed while finding: its fields are gone
       // two decimals (about 1 km) is plenty for sun times
       _lat.text = pos.latitude.toStringAsFixed(2);
       _lon.text = pos.longitude.toStringAsFixed(2);

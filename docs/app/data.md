@@ -34,9 +34,9 @@ When a light is added on iOS and a light with the same MAC was imported before, 
 
 ## `store.dart` — `AppStore`
 
-A `ChangeNotifier` holding `lights`, `groups`, `scenes`, `widgetTarget` (a light MAC or a group ID), `themeMode` (`'dark'`, `'light'`, or `'system'`), `timeFormat` (`'24h'` or `'12h'`; saved only when not the default), `onboardingDone`, and `waveTemplates` (wave shapes the user saved in the wave editor: `saveWaveTemplate()`, `renameWaveTemplate()`, `duplicateWaveTemplate()`, `removeWaveTemplate()`). The user's templates go into export files as `waveTemplates` and are merged by id on import.
+A `ChangeNotifier` holding `lights`, `groups`, `scenes`, `widgetTarget` (a light MAC or a group ID), `themeMode` (`'dark'`, `'light'`, or `'system'`), `timeFormat` (`'24h'` or `'12h'`; saved only when not the default), `aquarium` (aquarium mode; `setAquarium()`, saved as `"aquarium":true` only when on), `onboardingDone`, and `waveTemplates` (wave shapes the user saved in the wave editor: `saveWaveTemplate()`, `renameWaveTemplate()`, `duplicateWaveTemplate()`, `removeWaveTemplate()`). The user's templates go into export files as `waveTemplates` and are merged by id on import.
 
-- **Persistence:** `light_control.json` in the app documents folder (`FileBackend`), saved 400 ms after the last change. Writes are serialized and written to a temp file first and then renamed, so concurrent saves never collide and a crash never leaves half a file. It is also saved when the app goes to the background. The tests use `MemoryBackend`.
+- **Persistence:** `light_control.json` in the app documents folder (`FileBackend`), saved 400 ms after the last change. Writes are serialized and written to a temp file first and then renamed, so concurrent saves never collide and a crash never leaves half a file. It is also saved when the app goes to the background. A failed write does not stop the ones after it. Loading reads everything before using any of it; a record that can't be read is skipped, and a file that can't be read at all, or had skipped records, is first copied to `light_control.json.bak`, so the next save never destroys it. The tests use `MemoryBackend`.
 - **Lights:**
   - `upsertLight()` matches by ID or MAC.
   - `noteDevice()` records what a connected light reported.
@@ -54,6 +54,7 @@ The file format is the same as the export, plus the device IDs and `widgetTarget
  "widgetTarget":"lx3k2",
  "themeMode":"dark",
  "timeFormat":"12h",
+ "aquarium":true,
  "onboardingDone":true}
 ```
 

@@ -181,6 +181,7 @@ abstract final class WaveDays {
 class WaveProgram {
   final bool curveOn; // brightness follows the curve
   final bool colorOn; // color follows the curve's point colors
+  final bool moonOn; // night levels follow the moon's phase (protocol 4)
   final int days; // [WaveDays] bits; 0 = slot unused
   final List<WavePoint> points; // sorted by time
   final List<WavePulse> pulses; // the first enabled one whose window holds now wins
@@ -193,6 +194,7 @@ class WaveProgram {
   const WaveProgram({
     this.curveOn = false,
     this.colorOn = false,
+    this.moonOn = false,
     this.days = WaveDays.all,
     this.points = daylightPoints,
     this.pulses = const [WavePulse(on: false)],
@@ -227,10 +229,11 @@ class WaveProgram {
   bool get needsProto3 =>
       usesSun || points.any((p) => p.style != WaveStyle.smooth) || pulses.any((u) => u.shape != PulseShape.breathe);
 
-  WaveProgram copyWith({bool? curveOn, bool? colorOn, int? days, List<WavePoint>? points, List<WavePulse>? pulses}) =>
+  WaveProgram copyWith({bool? curveOn, bool? colorOn, bool? moonOn, int? days, List<WavePoint>? points, List<WavePulse>? pulses}) =>
       WaveProgram(
         curveOn: curveOn ?? this.curveOn,
         colorOn: colorOn ?? this.colorOn,
+        moonOn: moonOn ?? this.moonOn,
         days: days ?? this.days,
         points: points ?? this.points,
         pulses: pulses ?? this.pulses,
@@ -303,7 +306,7 @@ class WaveProgram {
     final b = BytesBuilder();
     void u24(int v) => b.add([v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF]);
     void u32(int v) => b.add([v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF]);
-    final flags = (curveOn ? 1 : 0) | (colorOn ? 2 : 0);
+    final flags = (curveOn ? 1 : 0) | (colorOn ? 2 : 0) | (format == 2 && moonOn ? 4 : 0);
     b.add(format == 1 ? [1, flags, pts.length, pul.length] : [2, flags, days & 0x7F, pts.length, pul.length]);
     for (final p in pts) {
       u24(p.onSun ? p.t + sunBias : p.t);
@@ -361,7 +364,8 @@ class WaveProgram {
         periodMs: u32(i + 9),
       ));
     }
-    return WaveProgram(curveOn: d[1] & 1 == 1, colorOn: d[1] & 2 == 2, days: days, points: pts, pulses: pul);
+    if (d[1] > (v2 ? 7 : 3)) return null;
+    return WaveProgram(curveOn: d[1] & 1 == 1, colorOn: d[1] & 2 == 2, moonOn: v2 && d[1] & 4 == 4, days: days, points: pts, pulses: pul);
   }
 
   // ---------- JSON (app data, templates and export files) ----------
@@ -369,6 +373,7 @@ class WaveProgram {
   Map<String, dynamic> toJson() => {
         'ce': curveOn ? 1 : 0,
         'cc': colorOn ? 1 : 0,
+        if (moonOn) 'mo': 1,
         'd': days,
         'pts': [
           for (final p in points)
@@ -421,17 +426,19 @@ class WaveProgram {
         pul.add(WavePulse(
           on: e['on'] == 1,
           shape: pick(PulseShape.values, e['sh']),
-          start: n(e['s'], 0),
-          end: n(e['e'], 0),
-          low: n(e['lo'], 20),
-          high: n(e['hi'], 100),
-          periodMs: n(e['ms'], 4000),
+          // clamped: an import may hold anything, and a period of 0 would divide by zero
+          start: n(e['s'], 0).clamp(0, day - 1),
+          end: n(e['e'], 0).clamp(0, day - 1),
+          low: n(e['lo'], 20).clamp(0, 100),
+          high: n(e['hi'], 100).clamp(0, 100),
+          periodMs: n(e['ms'], 4000).clamp(WavePulse.minPeriodMs, WavePulse.maxPeriodMs),
         ));
       }
     }
     return WaveProgram(
       curveOn: j['ce'] == 1,
       colorOn: j['cc'] == 1,
+      moonOn: j['mo'] == 1,
       days: n(j['d'], WaveDays.all) & WaveDays.all,
       points: normalize(pts).take(maxPoints).toList(),
       pulses: pul.take(maxPulses).toList(),
@@ -454,7 +461,7 @@ class WaveProgram {
           end: n('pt', 23 * 60) * 60,
           low: n('pl', 20),
           high: n('ph', 100),
-          periodMs: (((j['pp'] as num?)?.toDouble() ?? 4) * 1000).round(),
+          periodMs: (((j['pp'] as num?)?.toDouble() ?? 4) * 1000).round().clamp(WavePulse.minPeriodMs, WavePulse.maxPeriodMs),
         ),
       ],
     );
@@ -465,12 +472,13 @@ class WaveProgram {
       other is WaveProgram &&
       other.curveOn == curveOn &&
       other.colorOn == colorOn &&
+      other.moonOn == moonOn &&
       other.days == days &&
       _listEq(other.points, points) &&
       _listEq(other.pulses, pulses);
 
   @override
-  int get hashCode => Object.hash(curveOn, colorOn, days, Object.hashAll(points), Object.hashAll(pulses));
+  int get hashCode => Object.hash(curveOn, colorOn, moonOn, days, Object.hashAll(points), Object.hashAll(pulses));
 }
 
 /// The waves of one light: [WaveProgram.slots] slots, each for some weekdays.

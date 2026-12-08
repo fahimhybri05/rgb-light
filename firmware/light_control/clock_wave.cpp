@@ -47,9 +47,70 @@ void clockBegin() {
     locLon = l[1];
     locSet = true;
   }
+  DimSave d;
+  if (prefs.isKey("dim") && prefs.getBytes("dim", &d, sizeof(d)) == sizeof(d) && d.pct <= DIM_MAX_PCT) {
+    dimPct = d.pct;
+    dimEnd = d.end;
+  }
 }
 
-// Re-anchored on every call in anchor mode, so millis() wrapping never matters
+static uint32_t utcNow() {
+  struct timeval tv;
+  gettimeofday(&tv, nullptr);
+  return (uint32_t)tv.tv_sec;
+}
+
+// ---------- Moon ----------
+// Phase from a known new moon (2000-01-06 18:14 UTC) and the mean month.
+// Accurate to about a day, plenty for moonlight.
+float moonLight() {
+  if (!dateKnown) return 1.0f;
+  double days = ((double)utcNow() - 947182440.0) / 86400.0;
+  double age = fmod(days, 29.530588853);
+  if (age < 0) age += 29.530588853;
+  return (1.0f - cosf(2.0f * PI * (float)(age / 29.530588853))) / 2.0f;
+}
+
+// ---------- Algae control ----------
+// All light (wave and manual) lower by a percentage until a date, then back to
+// normal by itself. Saved, so it survives a restart. Without a date (after a
+// power cut, before a phone connects) it stays on: the safe side.
+uint8_t  dimPct = 0;
+uint32_t dimEnd = 0;                   // UTC seconds
+
+void setDim(uint8_t pct, uint32_t days) {
+  if (pct == 0 || days == 0) {
+    dimPct = 0;
+    dimEnd = 0;
+    prefs.remove("dim");
+    Serial.println("Algae control: off");
+  } else {
+    dimPct = pct > DIM_MAX_PCT ? DIM_MAX_PCT : pct;
+    dimEnd = utcNow() + days * 86400UL;
+    DimSave d = {dimPct, dimEnd};
+    prefs.putBytes("dim", &d, sizeof(d));
+    Serial.printf("Algae control: -%u%% for %lu days\n", dimPct, (unsigned long)days);
+  }
+}
+
+bool dimActive() {
+  return dimPct && (!dateKnown || utcNow() < dimEnd);
+}
+
+// Anchor mode is read from the BLE host task too (info), so readers never
+// write: they take both anchor values under the lock. clockTick() re-anchors
+// from loop(), so millis() wrapping (49 days) never matters.
+static portMUX_TYPE clockLock = portMUX_INITIALIZER_UNLOCKED;
+
+void clockTick() {
+  if (dateKnown) return;
+  portENTER_CRITICAL(&clockLock);
+  uint32_t m = millis();
+  clockMs = (clockMs + (m - clockAnchor)) % 86400000UL;
+  clockAnchor = m;
+  portEXIT_CRITICAL(&clockLock);
+}
+
 uint32_t clockNowMs() {
   if (dateKnown) {
     struct tm t;
@@ -57,10 +118,10 @@ uint32_t clockNowMs() {
     localNow(t, &ms);
     return ((uint32_t)(t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec) * 1000UL + ms) % 86400000UL;
   }
-  uint32_t m = millis();
-  clockMs = (clockMs + (m - clockAnchor)) % 86400000UL;
-  clockAnchor = m;
-  return clockMs;
+  portENTER_CRITICAL(&clockLock);
+  uint32_t now = (clockMs + (millis() - clockAnchor)) % 86400000UL;
+  portEXIT_CRITICAL(&clockLock);
+  return now;
 }
 
 void setClock(uint32_t secOfDay) {
@@ -68,8 +129,10 @@ void setClock(uint32_t secOfDay) {
     Serial.println("Clock: has a date, time-of-day set ignored");
     return;
   }
+  portENTER_CRITICAL(&clockLock);
   clockMs = secOfDay % 86400UL * 1000UL;
   clockAnchor = millis();
+  portEXIT_CRITICAL(&clockLock);
   clockSet = true;
   Serial.printf("Clock set to %02u:%02u:%02u (no date)\n", (unsigned)(secOfDay / 3600),
                 (unsigned)(secOfDay / 60 % 60), (unsigned)(secOfDay % 60));
@@ -119,8 +182,12 @@ String hhmm(uint16_t minutes) {
 
 // ---------- Sun ----------
 void setLocation(float lat, float lon) {
-  locLat = constrain(lat, -90.0f, 90.0f);
-  locLon = constrain(lon, -180.0f, 180.0f);
+  lat = constrain(lat, -90.0f, 90.0f);
+  lon = constrain(lon, -180.0f, 180.0f);
+  // the same place again: no flash write, and phones need not read the waves again
+  if (locSet && lat == locLat && lon == locLon) return;
+  locLat = lat;
+  locLon = lon;
   locSet = true;
   float l[2] = {locLat, locLon};
   prefs.putBytes("loc", l, sizeof(l));
@@ -148,7 +215,8 @@ static int32_t daysFromCivil(int y, unsigned m, unsigned d) {
 // Sunrise or sunset in UTC hours for day-of-year n, or NAN when the sun does not
 // rise or set that day (the "Almanac for Computers" method, zenith 90.833°).
 // lib/core/sun.dart has the same code.
-static float sunUtcHours(int n, bool rising) {
+// polar: +1 the sun stays up all day, -1 it stays down (then NAN is returned)
+static float sunUtcHours(int n, bool rising, int* polar = nullptr) {
   const float D2R = PI / 180.0f;
   float lngHour = locLon / 15.0f;
   float t = n + ((rising ? 6.0f : 18.0f) - lngHour) / 24.0f;
@@ -162,7 +230,10 @@ static float sunUtcHours(int n, bool rising) {
   float sinDec = 0.39782f * sinf(L * D2R);
   float cosDec = cosf(asinf(sinDec));
   float cosH = (cosf(90.833f * D2R) - sinDec * sinf(locLat * D2R)) / (cosDec * cosf(locLat * D2R));
-  if (cosH > 1 || cosH < -1) return NAN;
+  if (cosH > 1 || cosH < -1) {
+    if (polar) *polar = cosH < -1 ? 1 : -1;
+    return NAN;
+  }
   float H = (rising ? 360.0f - acosf(cosH) / D2R : acosf(cosH) / D2R) / 15.0f;
   float T = H + RA - 0.06571f * t - 6.622f;
   return fmodf(T - lngHour + 48.0f, 24.0f);
@@ -177,12 +248,14 @@ void sunTimes(uint32_t& rise, uint32_t& set) {
   struct tm t;
   localNow(t);
   int32_t day = daysFromCivil(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
-  float r = sunUtcHours(t.tm_yday + 1, true), s = sunUtcHours(t.tm_yday + 1, false);
+  int pr = 0, ps = 0;
+  float r = sunUtcHours(t.tm_yday + 1, true, &pr), s = sunUtcHours(t.tm_yday + 1, false, &ps);
   if (isnan(r) || isnan(s)) {
-    // the sun stays up all day in summer of the hemisphere, down in winter
-    bool summer = (locLat > 0) == (t.tm_mon >= 3 && t.tm_mon <= 8);
-    rise = summer ? 0 : 12 * 3600;
-    set = summer ? WAVE_DAY_S - 1 : 12 * 3600;
+    // decided by the sun itself, not the month: near the poles a polar day
+    // can start before the equinox
+    bool up = (pr ? pr : ps) > 0;
+    rise = up ? 0 : 12 * 3600;
+    set = up ? WAVE_DAY_S - 1 : 12 * 3600;
     return;
   }
   auto local = [&](float utcH) -> uint32_t {
@@ -233,7 +306,7 @@ static uint32_t get32(const uint8_t* p) { return get24(p) | (uint32_t)p[3] << 24
 
 size_t waveEncode(const Wave& w, uint8_t* out) {
   out[0] = 2;                                    // format version
-  out[1] = (w.curveEn ? 1 : 0) | (w.colorEn ? 2 : 0);
+  out[1] = (w.curveEn ? 1 : 0) | (w.colorEn ? 2 : 0) | (w.moonEn ? 4 : 0);
   out[2] = w.days & 0x7F;
   out[3] = w.n;
   out[4] = w.np;
@@ -263,13 +336,14 @@ bool waveDecode(const uint8_t* in, size_t len, Wave& w) {
   if (len < 4 || (in[0] != 1 && in[0] != 2)) return false;
   bool v2 = in[0] == 2;
   size_t hdr = v2 ? WAVE_HDR_BYTES : 4;
-  if (len < hdr || in[1] > 3) return false;
+  if (len < hdr || in[1] > (v2 ? 7 : 3)) return false;
   uint8_t days = v2 ? in[2] : 0x7F, n = in[hdr - 2], np = in[hdr - 1];
   if (days > 0x7F || n > WAVE_MAX_POINTS || np > WAVE_MAX_PULSES) return false;
   if (len != hdr + n * WAVE_POINT_BYTES + np * WAVE_PULSE_BYTES) return false;
   memset(&w, 0, sizeof(w));
   w.curveEn = in[1] & 1;
   w.colorEn = (in[1] >> 1) & 1;
+  w.moonEn = v2 ? (in[1] >> 2) & 1 : 0;
   w.days = days;
   w.n = n;
   w.np = np;
@@ -335,13 +409,18 @@ static const char* const SLOT_KEYS[WAVE_SLOTS] = {"ws0", "ws1", "ws2"};
 // Slot 0 falls back to 2.1's "wv2", then 2.0's "wv", then the default
 void loadWave() {
   static uint8_t buf[WAVE_BIN_MAX];
+  static Wave tmp;                               // a blob that fails halfway leaves the slot as reset
   resetWave();
   for (uint8_t s = 0; s < WAVE_SLOTS; s++) {
     size_t len = prefs.isKey(SLOT_KEYS[s]) ? prefs.getBytes(SLOT_KEYS[s], buf, sizeof(buf)) : 0;
-    if (len && waveDecode(buf, len, waves[s])) continue;
+    if (len && waveDecode(buf, len, tmp)) {
+      waves[s] = tmp;
+      continue;
+    }
     if (s) continue;                             // slots 1-2 start unused
     len = prefs.isKey("wv2") ? prefs.getBytes("wv2", buf, sizeof(buf)) : 0;
-    if (len && waveDecode(buf, len, waves[0])) {
+    if (len && waveDecode(buf, len, tmp)) {
+      waves[0] = tmp;
       Serial.println("Wave: moved the 2.1 wave to slot 0");
       saveWave(0);
     } else if (loadLegacyWave(waves[0])) {
@@ -412,14 +491,12 @@ static int activePulse(uint32_t s) {
   return -1;
 }
 
-// Any slot does something: a manual brightness change then pauses the wave
+// Today's slot does something: a manual brightness change then pauses the wave
 bool waveOn() {
-  for (uint8_t s = 0; s < WAVE_SLOTS; s++) {
-    const Wave& w = waves[s];
-    if (!w.days) continue;
-    if ((w.curveEn || w.colorEn) && w.n) return true;
-    for (uint8_t i = 0; i < w.np; i++) if (w.pul[i].en) return true;
-  }
+  const Wave* w = today();
+  if (!w) return false;
+  if ((w->curveEn || w->colorEn) && w->n) return true;
+  for (uint8_t i = 0; i < w->np; i++) if (w->pul[i].en) return true;
   return false;
 }
 
@@ -527,11 +604,27 @@ static float pulseLevel(uint8_t shape, uint32_t since, uint32_t per) {
 
 // Brightness to show now, per mille. Computed, never stored, so a running wave
 // doesn't write flash.
+// Brightness in force, 0-1000: algae control applied to the wave or the manual level
 uint16_t waveBright() {
+  uint32_t b = waveBrightRaw();
+  return dimActive() ? b * (100 - dimPct) / 100 : b;
+}
+
+uint16_t waveBrightRaw() {
   uint32_t b = st.bright * 10;
   if (!clockSet || waveHold) return b;
   uint32_t ms = clockNowMs();
-  if (curveOn()) b = curveAt(ms / 1000.0f) * 10.0f + 0.5f;
+  if (curveOn()) {
+    float c = curveAt(ms / 1000.0f) * 10.0f;    // 0-1000
+    // Moonlight: levels up to 10 % follow the moon's phase (dark at new moon),
+    // blending back to the curve by 20 %, so dawn and dusk stay smooth
+    if (today()->moonEn && c < 200.0f) {
+      float f = moonLight();
+      float k = c <= 100.0f ? f : f + (1.0f - f) * (c - 100.0f) / 100.0f;
+      c *= k;
+    }
+    b = c + 0.5f;
+  }
   int k = activePulse(ms / 1000);
   if (k >= 0) {
     const WavePulse& u = today()->pul[k];
@@ -554,6 +647,11 @@ void waveTick() {
   uint32_t m = millis();
   if (m - lastDayCheck >= 1000) {
     lastDayCheck = m;
+    clockTick();
+    if (dimPct && dateKnown && utcNow() >= dimEnd) {   // algae control ran its course
+      setDim(0, 0);
+      bleStateChanged();
+    }
     int day = -1;
     if (dateKnown) {
       struct tm t;
@@ -587,37 +685,76 @@ void waveTick() {
 
 // Switch on/off when the clock reaches the set minutes. Only acts at that moment,
 // so turning the light on or off by hand in between is kept.
-void checkSchedule() {
-  static int lastMin = -1;
-  if (!clockSet) return;
-  int now = clockNowMs() / 60000;
-  if (now == lastMin) return;
-  lastMin = now;
-  if (now == 0 && waveHold) {                    // a new day: the wave takes over again
-    waveHold = false;
-    bleStateChanged();
-    Serial.println("Wave: resumed at midnight");
-  }
+//
+// Daylight saving: when clocks go back, the repeated minutes do not fire an event
+// a second time (each event remembers the day and minute it last ran). When clocks
+// go forward, events in the skipped hour still run. The wave pause ends when the
+// day changes, also in zones that skip 00:00.
+struct Fired { int32_t day; int16_t min; };
+
+static void runAt(int m, int32_t day, Fired* fired) {
   for (uint8_t i = 0; i < NUM_PRESETS; i++) {
-    if (st.preset[i].en && now == st.preset[i].at) {
+    if (st.preset[i].en && m == st.preset[i].at && !(fired[i].day == day && fired[i].min == m)) {
+      fired[i] = {day, (int16_t)m};
       usePreset(i);
-      Serial.printf("Schedule: preset %u at %s\n", i + 1, hhmm(now).c_str());
+      Serial.printf("Schedule: preset %u at %s\n", i + 1, hhmm(m).c_str());
     }
   }
   if (!st.schedEn) return;
-  if (now == st.onMin && !st.on) {
-    st.on = 1;
-    applyLeds();
-    markDirty();
-    Serial.printf("Schedule: on at %s\n", hhmm(now).c_str());
+  Fired& on = fired[NUM_PRESETS];
+  Fired& off = fired[NUM_PRESETS + 1];
+  if (m == st.onMin && !(on.day == day && on.min == m)) {
+    on = {day, (int16_t)m};
+    if (!st.on) {
+      st.on = 1;
+      applyLeds();
+      markDirty();
+      Serial.printf("Schedule: on at %s\n", hhmm(m).c_str());
+    }
   }
   // checked last, so an off time wins over a preset set for the same minute
-  if (now == st.offMin && st.on) {
-    st.on = 0;
-    applyLeds();
-    markDirty();
-    Serial.printf("Schedule: off at %s\n", hhmm(now).c_str());
+  if (m == st.offMin && !(off.day == day && off.min == m)) {
+    off = {day, (int16_t)m};
+    if (st.on) {
+      st.on = 0;
+      applyLeds();
+      markDirty();
+      Serial.printf("Schedule: off at %s\n", hhmm(m).c_str());
+    }
   }
+}
+
+void checkSchedule() {
+  static int lastMin = -1;
+  static int32_t lastDay = INT32_MIN;
+  static int32_t wraps = 0;                      // days passed, without a date
+  static Fired fired[NUM_PRESETS + 2] = {};
+  static bool init = false;
+  if (!init) {
+    for (auto& f : fired) f = {INT32_MIN, -1};
+    init = true;
+  }
+  if (!clockSet) return;
+  int now = clockNowMs() / 60000;
+  if (now == lastMin) return;
+  if (!dateKnown && lastMin >= 0 && now < lastMin) wraps++;
+  int32_t day = wraps;
+  if (dateKnown) {
+    struct tm t;
+    localNow(t);
+    day = (t.tm_year + 1900) * 400 + t.tm_yday;
+  }
+  // Minutes skipped since the last check (clocks going forward): up to an hour
+  int from = now;
+  if (lastMin >= 0 && day == lastDay && now > lastMin + 1 && now - lastMin <= 61) from = lastMin + 1;
+  if (lastDay != INT32_MIN && day != lastDay && waveHold) {   // a new day: the wave takes over again
+    waveHold = false;
+    bleStateChanged();
+    Serial.println("Wave: resumed for the new day");
+  }
+  lastMin = now;
+  lastDay = day;
+  for (int m = from; m <= now; m++) runAt(m, day, fired);
 }
 
 // Why the board last restarted
@@ -633,6 +770,7 @@ const char* resetReason() {
     case ESP_RST_DEEPSLEEP: return "Deep sleep wake";
     case ESP_RST_BROWNOUT:  return "Brownout";
     case ESP_RST_SDIO:      return "SDIO";
+    case ESP_RST_USB:       return "USB reset";
     default:                return "Unknown";
   }
 }

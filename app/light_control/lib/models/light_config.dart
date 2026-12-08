@@ -91,13 +91,21 @@ class LightConfig {
   final WaveWeek waves;
   final (double, double)? loc; // latitude, longitude for sunrise/sunset points
 
+  /// Algae control in force on the light: percent lower, until (UTC seconds).
+  /// Read from the light only; not exported or copied to other lights.
+  final (int, int)? dim;
+
   const LightConfig({
     required this.name,
     this.schedule = const Schedule(),
     this.presets = Preset.defaults,
     this.waves = const WaveWeek(),
     this.loc,
+    this.dim,
   });
+
+  /// Algae control's end, when it is on.
+  DateTime? get dimUntil => dim == null ? null : DateTime.fromMillisecondsSinceEpoch(dim!.$2 * 1000);
 
   /// The first wave slot: the only one before protocol 3.
   WaveProgram get wave => waves[0];
@@ -116,6 +124,7 @@ class LightConfig {
         presets: presets ?? this.presets,
         waves: waves ?? this.waves,
         loc: clearLoc ? null : (loc ?? this.loc),
+        dim: dim,
       );
 
   Map<String, dynamic> toJson() => {
@@ -130,6 +139,7 @@ class LightConfig {
   static LightConfig fromJson(Map<String, dynamic> j) {
     final ps = j['presets'];
     final l = j['loc'];
+    final dm = j['dim'];
     return LightConfig(
       name: j['name'] as String? ?? '',
       schedule: j['sched'] is Map ? Schedule.fromJson(Map<String, dynamic>.from(j['sched'])) : const Schedule(),
@@ -141,6 +151,9 @@ class LightConfig {
               : const WaveWeek(),
       loc: l is List && l.length == 2 && l[0] is num && l[1] is num
           ? ((l[0] as num).toDouble(), (l[1] as num).toDouble())
+          : null,
+      dim: dm is List && dm.length == 2 && dm[0] is num && dm[1] is num && (dm[0] as num) > 0
+          ? ((dm[0] as num).toInt(), (dm[1] as num).toInt())
           : null,
     );
   }

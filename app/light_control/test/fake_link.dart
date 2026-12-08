@@ -28,6 +28,8 @@ class FakeLink implements LightLink {
   final waveWrites = <Uint8List>[];
   final waveWriteSlots = <int>[];
   int waveReads = 0;
+  int readsBetweenWaveWrites = 0; // wave reads while the app still had wave writes queued
+  int pendingWaveWrites = 0; // set by a test: wave writes it has started
 
   /// Pretend the phone cached an old service list without `wave` until [rediscover].
   bool staleCache = false;
@@ -79,6 +81,7 @@ class FakeLink implements LightLink {
     if (slot >= 0) {
       if (proto < 2 || staleCache || (slot > 0 && proto < 3)) throw Exception('no such characteristic');
       waveReads++;
+      if (pendingWaveWrites > 0) readsBetweenWaveWrites++;
       return waveSlots[slot];
     }
     final m = switch (characteristic) {
@@ -107,6 +110,7 @@ class FakeLink implements LightLink {
       waveWrites.add(value);
       waveWriteSlots.add(slot);
       waveSlots[slot] = value;
+      if (pendingWaveWrites > 0) pendingWaveWrites--;
       notifyState({'wq': state['wq'] + 1});
       return;
     }

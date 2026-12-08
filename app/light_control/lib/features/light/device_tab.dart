@@ -26,8 +26,10 @@ class DeviceTab extends StatelessWidget {
   Future<void> _rename(BuildContext context) async {
     final scope = AppScope.of(context);
     final light = scope.store.lightById(lightId)!;
-    final n = await askText(context, title: 'Rename light', label: 'Name', initial: light.name, action: 'Rename');
-    if (n == null || n.isEmpty || n == light.name) return;
+    final raw = await askText(context, title: 'Rename light', label: 'Name', initial: light.name, action: 'Rename', maxLength: 20);
+    if (raw == null) return;
+    final n = Protocol.fitName(raw);
+    if (n.isEmpty || n == light.name) return;
     try {
       await conn.send(Protocol.name(n));
       await conn.reloadConfig();

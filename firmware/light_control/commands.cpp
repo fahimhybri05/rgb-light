@@ -15,14 +15,33 @@ static bool has(JsonObjectConst o, const char* k) { return !o[k].isNull(); }
 
 uint8_t brightNowPct() { return (waveBright() + 5) / 10; }
 
+// "rrggbb" or "#rrggbb": exactly six hex digits
+static bool parseHex(const char* c, uint32_t& v) {
+  if (*c == '#') c++;
+  if (strlen(c) != 6) return false;
+  for (uint8_t i = 0; i < 6; i++) {
+    if (!isxdigit((unsigned char)c[i])) return false;
+  }
+  v = strtoul(c, nullptr, 16);
+  return true;
+}
+
+// A POSIX TZ rule has only these characters. Anything else is refused, so the
+// rule saved and sent back in info is always valid JSON.
+static bool tzOk(const char* tz) {
+  for (; *tz; tz++) {
+    if (!isalnum((unsigned char)*tz) && !strchr("<>+-,./:", *tz)) return false;
+  }
+  return true;
+}
+
 // ---------- ops ----------
 // Same logic as handleSet() in esp_32.ino
 static const char* opSet(JsonObjectConst o) {
+  stopFeed();                          // a change by hand ends feeding
   if (has(o, "c")) {                   // "rrggbb" or "#rrggbb"
-    const char* c = o["c"] | "";
-    if (*c == '#') c++;
-    if (strlen(c) != 6) return "bad value";
-    uint32_t v = strtoul(c, nullptr, 16);
+    uint32_t v;
+    if (!parseHex(o["c"] | "", v)) return "bad value";
     st.r = v >> 16;
     st.g = (v >> 8) & 0xFF;
     st.b = v & 0xFF;
@@ -61,6 +80,7 @@ static const char* opSet(JsonObjectConst o) {
 }
 
 static const char* opPreset(JsonObjectConst o) {
+  stopFeed();
   long n = num(o, "n", 0, 0, NUM_PRESETS);   // 1-4
   if (n < 1) return "bad value";
   if (num(o, "save", 0, 0, 1)) {
@@ -103,7 +123,7 @@ static const char* opTime(JsonObjectConst o) {
   if (has(o, "utc")) {
     uint32_t utc = o["utc"].as<uint32_t>();
     const char* tz = o["tz"] | "";
-    if (utc < 1700000000UL || strlen(tz) >= 64) return "bad value";
+    if (utc < 1700000000UL || strlen(tz) >= 64 || !tzOk(tz)) return "bad value";
     setClockUtc(utc, tz);
   } else {
     if (!has(o, "s")) return "bad value";
@@ -148,6 +168,7 @@ static const char* opLoc(JsonObjectConst o) {
 const char* applyWaveBinary(uint8_t slot, const uint8_t* data, size_t len) {
   static Wave w;                       // ~500 bytes: keep off the loop task's stack
   if (slot >= WAVE_SLOTS || !waveDecode(data, len, w)) return "bad value";
+  if (slot > 0 && data[0] == 1) return "bad value";   // format 1 has no days: slot 0 only
   waves[slot] = w;
   saveWave(slot);                      // only on save: rare flash writes
   waveResolve();
@@ -162,14 +183,34 @@ const char* applyWaveBinary(uint8_t slot, const uint8_t* data, size_t len) {
   return nullptr;
 }
 
+// Algae control: {"pct":1-90,"days":1-60} lowers all light until then; {"pct":0} ends it
+static const char* opDim(JsonObjectConst o) {
+  long pct = num(o, "pct", 0, 0, DIM_MAX_PCT);
+  long days = num(o, "days", 7, 0, 60);
+  if (pct && !dateKnown) return "no date";   // the end needs today's date
+  setDim(pct, pct ? days : 0);
+  applyLeds();
+  bleStateChanged();
+  return nullptr;
+}
+
+// Feeding light: {"min":1-60,"br":0-100}; {"min":0} ends it
+static const char* opFeed(JsonObjectConst o) {
+  long m = num(o, "min", 15, 0, 60);
+  if (m == 0) {
+    stopFeed();
+    return nullptr;
+  }
+  startFeed(num(o, "br", 30, 0, 100), (uint32_t)m * 60000UL);
+  return nullptr;
+}
+
 // Show a brightness/color for a moment, without saving or pausing the wave
 static const char* opPreview(JsonObjectConst o) {
   uint8_t r = st.r, g = st.g, b = st.b;
   if (has(o, "c")) {
-    const char* c = o["c"] | "";
-    if (*c == '#') c++;
-    if (strlen(c) != 6) return "bad value";
-    uint32_t v = strtoul(c, nullptr, 16);
+    uint32_t v;
+    if (!parseHex(o["c"] | "", v)) return "bad value";
     r = v >> 16; g = (v >> 8) & 0xFF; b = v & 0xFF;
   }
   startPreview(num(o, "br", st.bright, 0, 100), r, g, b, num(o, "ms", 1500, 0, 5000));
@@ -255,6 +296,7 @@ static const char* opFactory() {
   waveRev++;
   waveHold = false;
   prefs.remove("nm");
+  setDim(0, 0);
   defaultName(deviceName);
   bleNameChanged();
   applyLeds();
@@ -276,6 +318,8 @@ const char* runCommand(JsonObjectConst o, uint16_t conn) {
   if (!strcmp(op, "pin"))      return opPin(o, conn);
   if (!strcmp(op, "factory"))  return opFactory();
   if (!strcmp(op, "preview"))  return opPreview(o);
+  if (!strcmp(op, "feed"))     return opFeed(o);
+  if (!strcmp(op, "dim"))      return opDim(o);
   if (!strcmp(op, "loc"))      return opLoc(o);
   return "bad op";
 }
@@ -283,9 +327,10 @@ const char* runCommand(JsonObjectConst o, uint16_t conn) {
 // ---------- JSON out ----------
 size_t buildState(char* buf, size_t size, uint16_t seq) {
   int n = snprintf(buf, size, "{\"seq\":%u,\"r\":%u,\"g\":%u,\"b\":%u,\"br\":%u,\"on\":%u,\"ch\":%u,"
-                   "\"wa\":%u,\"wb\":%u,\"wh\":%u,\"wq\":%u,\"ws\":%d,\"id\":%u,",
+                   "\"wa\":%u,\"wb\":%u,\"wh\":%u,\"wq\":%u,\"ws\":%d,\"id\":%u,\"fd\":%lu,",
                    seq, st.r, st.g, st.b, st.bright, st.on, st.chOn,
-                   waveActive(), brightNowPct(), waveHold, waveRev, waveSlotToday(), identifyActive());
+                   waveActive(), brightNowPct(), waveHold, waveRev, waveSlotToday(), identifyActive(),
+                   (unsigned long)feedLeftS());
   uint8_t wr, wg, wb;
   if (waveColor(wr, wg, wb)) {         // the wave's color in force now
     n += snprintf(buf + n, size - n, "\"wc\":\"%02x%02x%02x\",", wr, wg, wb);
@@ -314,6 +359,11 @@ size_t buildConfig(char* buf, size_t size) {
     JsonArray a = ps.add<JsonArray>();
     a.add(p.r); a.add(p.g); a.add(p.b); a.add(p.bright); a.add(p.chOn); a.add(p.en); a.add(p.at);
   }
+  if (dimActive()) {                   // algae control: [percent, until (UTC seconds)]
+    JsonArray a = d["dim"].to<JsonArray>();
+    a.add(dimPct);
+    a.add(dimEnd);
+  }
   if (locSet) {
     JsonArray l = d["loc"].to<JsonArray>();
     l.add(serialized(String(locLat, 4)));
@@ -341,6 +391,7 @@ size_t buildInfo(char* buf, size_t size) {
   n += snprintf(buf + n, size - n, ",\"tz\":\"%s\",\"sun\":[%lu,%lu]", clockTz(),
                 (unsigned long)rise, (unsigned long)set);
   if (locSet) n += snprintf(buf + n, size - n, ",\"loc\":[%.4f,%.4f]", locLat, locLon);
+  if (dateKnown) n += snprintf(buf + n, size - n, ",\"moon\":%d", (int)lroundf(moonLight() * 100));
   n += snprintf(buf + n, size - n, "}");
   return n;
 }

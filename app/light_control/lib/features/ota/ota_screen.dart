@@ -113,16 +113,19 @@ class _OtaScreenState extends State<OtaScreen> {
       await _ota!.run(_image!, _version, (p) {
         if (mounted) setState(() => _progress = p);
       });
+      if (!mounted) return;
       setState(() {
         _phase = _Phase.done;
         _message = 'The light is restarting with the new firmware. It reconnects in a few seconds.';
       });
     } on OtaException catch (e) {
+      if (!mounted) return;
       setState(() {
         _phase = _Phase.failed;
         _message = e.message;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _phase = _Phase.failed;
         _message = 'The update stopped: $e. The light keeps its current firmware.';

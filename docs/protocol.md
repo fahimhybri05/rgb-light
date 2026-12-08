@@ -35,7 +35,7 @@ One primary service. All UUIDs share the tail `-f8b6-4b18-8302-fd5fe540b5b4`.
 | Byte | Value |
 |---|---|
 | 0–1 | Company ID `0xFFFF` (test/unassigned), little-endian |
-| 2 | Protocol version (`3`) |
+| 2 | Protocol version (`4`) |
 | 3 | `on` (0/1) |
 | 4–6 | Color as shown: `r`, `g`, `b`, with switched-off channels as 0 |
 | 7 | Brightness in force, % (wave included) |
@@ -65,6 +65,7 @@ Read from `state`, and notified to **every** connected central after any change.
 | `ws` | int | The wave slot in force today, or `-1` when no slot holds today. Protocol 3. |
 | `wc` | `"rrggbb"` | Only while the wave sets the color: the color in force now (before channel switches). Protocol 2. |
 | `id` | 0/1 | An identify blink is running |
+| `fd` | seconds | Feeding light time left, 0 when not feeding. Notified each minute while feeding. Protocol 4. |
 | `p` | array[4] | Presets: `[hex color as shown, brightness %]` |
 
 **Error notify.** When a command is rejected, the device notifies `state` with an error object instead of a state:
@@ -96,14 +97,15 @@ Protocol 1 (firmware 2.0.0) also carried a `wave` object here with 24 hourly val
 | `sched.ton`, `sched.toff` | On and off times, minutes |
 | `presets[i]` | `[r, g, b, br, ch, en, at]`: color 0–255, brightness %, channel bits, scheduled 0/1, time in minutes |
 | `loc` | `[latitude, longitude]`, degrees, 4 decimals. Only when a location is set. Protocol 3. |
+| `dim` | `[percent, until]`: algae control in force, `until` in UTC seconds. Only while it runs. Read only: not taken by the `config` op. Protocol 4. |
 
 ## Info
 
 Read from `info`. Built on each read, so `uptime`, `heap` and the clock are current.
 
 ```json
-{"proto":3,"fw":"2.2.0","build":"Dec  8 2026 15:09:16","uptime":812,"heap":187000,"maxBlock":110580,
- "reset":"power on","clockSet":1,"clock":1215,"mac":"90:da:72:89:01:7e","conns":1,
+{"proto":4,"fw":"2.2.1","build":"Dec  8 2026 15:09:16","uptime":812,"heap":187000,"maxBlock":110580,
+ "reset":"Power On","clockSet":1,"clock":1215,"mac":"90:da:72:89:01:7e","conns":1,
  "date":"2026-12-08","wd":2,"tz":"<+01>-1<+02>,M3.5.0,M10.5.0/3","sun":[29280,57180],"loc":[52.52,13.405]}
 ```
 
@@ -119,12 +121,13 @@ Read from `info`. Built on each read, so `uptime`, `heap` and the clock are curr
 | `tz` | POSIX time zone rule in use (`UTC0` until a phone sends one). Protocol 3. |
 | `sun` | Today's sunrise and sunset, local seconds after midnight. `[21600,64800]` (06:00, 18:00) without a location or date. Protocol 3. |
 | `loc` | `[latitude, longitude]`, only when set. Protocol 3. |
+| `moon` | % of the moon lit now (0 new, 100 full). Only when the date is known. Protocol 4. |
 
 ## Wave
 
 A light holds up to **3 waves** ("slots"), each for a set of weekdays. On a given day it runs the first slot whose days include that day; the app keeps the days of the slots apart, so at most one slot holds each day. A day no slot holds has no wave. Without a known date (an older app set only the time of day) slot 0 runs every day, if it is in use.
 
-Each slot is read and written as **binary** on its own characteristic: slot 0 on `wave`, slot 1 on `wave1`, slot 2 on `wave2` (slots 1 and 2 are protocol 3). A write replaces that slot, is saved to flash, bumps `wq`, ends a manual pause and is notified to every phone through `state`. An invalid write is answered with the error notify `{"err":"bad value","op":"wave"}` and changes nothing.
+Each slot is read and written as **binary** on its own characteristic: slot 0 on `wave`, slot 1 on `wave1`, slot 2 on `wave2` (slots 1 and 2 are protocol 3). A write replaces that slot, is saved to flash, bumps `wq`, ends a manual pause and is notified to every phone through `state`. An invalid write is answered with the error notify `{"err":"bad value","op":"wave"}` and changes nothing: the characteristic reads the slot as it was again.
 
 A wave is a curve through up to **48 points**, plus up to **4 pulses**.
 
@@ -141,7 +144,7 @@ All numbers are little-endian. Size, format 2: `5 + 8 × points + 13 × pulses`,
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 1 | Format version, `2` |
-| 1 | 1 | Flags: bit 0 curve on, bit 1 colors on |
+| 1 | 1 | Flags: bit 0 curve on, bit 1 colors on, bit 2 moon (protocol 4: levels up to 10 % follow the moon's phase, dark at new moon, blending back to the curve by 20 %). Firmware 2.2.0 refuses bit 2. |
 | 2 | 1 | Days: bit 0 Sunday … bit 6 Saturday; `0` = slot not in use |
 | 3 | 1 | Number of points, 0–48 |
 | 4 | 1 | Number of pulses, 0–4 |
@@ -159,7 +162,7 @@ Point, 8 bytes:
 
 Pulse, 13 bytes: `flags` (u8: bit 0 on, bits 1–3 shape: 0 breathe, 1 ramp, 2 candle, 3 blink, 4 heartbeat), `start` (u24, seconds), `end` (u24, seconds), `low` (u8, %), `high` (u8, %), `period` (u32, ms, 500 to 43 200 000 = 0.5 s to 12 h).
 
-**Format 1** (protocol 2, firmware 2.1) has a 4-byte header without the days byte (`1`, flags, points, pulses), only bit 0 in the point and pulse flags, and clock times only. Firmware 2.2 still accepts it on `wave` (the slot then runs every day); the app writes format 1 to a protocol 2 light, with sun points placed for that day, smooth styles and breathing pulses.
+**Format 1** (protocol 2, firmware 2.1) has a 4-byte header without the days byte (`1`, flags, points, pulses), only bit 0 in the point and pulse flags, and clock times only. Firmware 2.2 still accepts it on `wave` only (the slot then runs every day); on `wave1` and `wave2` it is refused; the app writes format 1 to a protocol 2 light, with sun points placed for that day, smooth styles and breathing pulses.
 
 The firmware rejects a write whose length does not match, or with any value out of range. Firmware 2.2 moves the wave saved by 2.1 (or the 24-hour wave of 2.0) to slot 0 on its first start; slots 1 and 2 start unused.
 
@@ -176,10 +179,12 @@ Write a JSON object to `command`. The `op` field selects the operation. Unknown 
 | `preset` | `n` (1–4) | Use preset N. Light on. Pauses the wave if the wave is enabled. |
 | | `n`, `save:1` | Store the current color, brightness and channels in preset N. The preset's schedule is kept. |
 | `sched` | `en`, `ton`, `toff`, `pe` (array of 4 × 0/1), `pt` (array of 4 × minutes) | Save the whole schedule. A missing `en` means off. A missing `pe` means no preset is scheduled. |
-| `time` | `s` (0–86399), and from protocol 3 `utc` (Unix seconds) + `tz` (POSIX TZ rule, under 64 bytes) | Set the clock. With `utc` and `tz` the light keeps the date and turns UTC into local time with the rule, daylight saving changes included, by itself; the rule is saved, and the clock survives a restart (not a power cut). With `s` alone (older apps) it keeps the time of day only; a light that already knows the date then ignores `s`. The app sends all three on every connect and every 6 h. |
+| `time` | `s` (0–86399), and from protocol 3 `utc` (Unix seconds) + `tz` (POSIX TZ rule, under 64 bytes, only letters, digits and `<>+-,./:`) | Set the clock. With `utc` and `tz` the light keeps the date and turns UTC into local time with the rule, daylight saving changes included, by itself; the rule is saved, and the clock survives a restart (not a power cut). With `s` alone (older apps) it keeps the time of day only; a light that already knows the date then ignores `s`. The app sends all three on every connect and every 6 h. |
 | `loc` | `lat` (−90–90), `lon` (−180–180), or `clear:1` | Where the light is, for sunrise and sunset points. Saved. Bumps `wq` (sun points move). Protocol 3. |
 | `wave` | `resume:1` | End a manual pause. (The wave itself is written to the [`wave`](#wave) characteristic.) |
 | `config` | `sched`, `presets`, optional `name`, optional `loc` | Apply a whole [Config](#config) in one write. A missing section is left unchanged. A `wave` section is ignored. Ends a manual pause. |
+| `feed` | `min` (1–60, default 15), `br` (0–100, default 30); `min:0` ends it | Feeding light: this brightness in the color in force, also when the light is off, then the normal light again. Nothing is saved and the wave is not paused. A `set` or `preset` ends it. Protocol 4. |
+| `dim` | `pct` (1–90), `days` (1–60, default 7); `pct:0` ends it | Algae control: all light, wave and manual, `pct` % lower until that many days from now, then normal by itself. Saved; survives a restart, and stays on while the light has no date. Needs the date (`no date` error otherwise). Protocol 4. |
 | `preview` | `br` (0–100), optional `c` (`"rrggbb"`, default the stored color), `ms` (0–5000, default 1500) | Show this brightness and color for `ms`, then the normal light again. Nothing is saved and the wave is not paused. `ms:0` ends a preview. Used by the app's wave editor. Protocol 2. |
 | `name` | `name` (1–20 bytes) | Rename. The advertising name changes at once. |
 | `identify` | `ms` (500–10000, default 3000) | Blink white/off at 2 Hz, then return to the normal light |
@@ -214,12 +219,14 @@ Firmware update over BLE. The image is the `.bin` file that `arduino-cli compile
    - 4 bytes: the offset of the data in the image, uint32 little-endian
    - the data, 1–`N` bytes
 
-   Packets must arrive in order. After each 16384 bytes, and after the last byte, the device notifies `{"ota":"ack","off":X}`, where `X` is the number of bytes received. The app must not send more than 16384 bytes past the last ack.
+   Packets must arrive in order. After each 16384 bytes, and after the last byte, the device notifies `{"ota":"ack","off":X}`, where `X` is the number of bytes received. The app waits for an ack once 16384 or more bytes are unacknowledged, so at most 16384 bytes plus one packet are ever in flight. (A window smaller than the ack interval would stall: the ack that frees it never comes.)
 3. After the final ack the app writes `{"op":"end"}`. The device compares the SHA-256 of the received bytes with the one from `begin`.
    - If they match, it finalizes the update, notifies `{"ota":"ok"}` and restarts after 500 ms.
 4. To cancel, the app writes `{"op":"abort"}`.
 
-On any error the device notifies `{"ota":"error","msg":"…"}` and drops the partial image. The running firmware is not changed. `msg` values: `busy`, `too big`, `begin failed`, `bad offset`, `write failed`, `sha mismatch`, `end failed`, `aborted`, `disconnected`.
+On any error the device notifies `{"ota":"error","msg":"…"}` and drops the partial image. The running firmware is not changed. `msg` values: `busy`, `too big`, `begin failed`, `bad offset`, `write failed`, `sha mismatch`, `end failed`, `aborted`, `disconnected`. `busy` answers a `begin` while another update runs, and leaves that update running (since 2.2.0; before, it ended it). When an update ends with an error caused by another phone, the phone sending it is told too.
+
+A new image starts "pending". The device confirms it once it has run for 15 s with BLE up. If it restarts before then (a crash, a boot loop, a power cut), the bootloader goes back to the previous firmware (since 2.2.0).
 
 Only one OTA can run at a time. Normal commands keep working during an OTA.
 
@@ -229,4 +236,5 @@ Only one OTA can run at a time. Normal commands keep working during an OTA.
 |---|---|---|
 | 1 | 2.0.0 | First BLE protocol |
 | 2 | 2.1.0 | Free-point wave on its own `wave` characteristic (48 points to the second, colors, 4 pulses of 0.5 s to 12 h); `preview` op; `wq` and `wc` in `state`; `wave` left out of `config` |
+| 4 | 2.2.1 | `feed` op and `fd` in `state`; `dim` op and `dim` in `config`; moon flag in the wave header and `moon` in `info` |
 | 3 | 2.2.0 | Weekday waves: 3 slots (`wave1`, `wave2`), wave format 2 with days, sunrise/sunset points, point styles and pulse shapes; date and time zone in `time`; `loc` op and `loc` in `config`; `ws` in `state`; `date`, `wd`, `tz`, `sun`, `loc` in `info`; CIE lightness and 13-bit PWM |

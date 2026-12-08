@@ -68,7 +68,7 @@ class LightGroup {
   static LightGroup fromJson(Map<String, dynamic> j) => LightGroup(
         id: j['id'] as String,
         name: j['name'] as String? ?? 'Group',
-        members: (j['members'] as List? ?? []).cast<String>(),
+        members: (j['members'] as List? ?? []).whereType<String>().toList(), // an import may hold anything
       );
 }
 

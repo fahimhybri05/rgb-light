@@ -34,6 +34,9 @@ class LightState {
   final bool identifying;
   final List<PresetSwatch> presets;
 
+  /// When feeding light ends (protocol 4, `fd`); null when not feeding.
+  final DateTime? feedEnds;
+
   const LightState({
     this.seq = 0,
     this.r = 255,
@@ -50,7 +53,14 @@ class LightState {
     this.waveRgb,
     this.identifying = false,
     this.presets = const [],
+    this.feedEnds,
   });
+
+  /// Feeding light is on now.
+  bool get feeding => feedEnds != null && feedEnds!.isAfter(DateTime.now());
+
+  /// Whole minutes of feeding left, rounded up.
+  int get feedMinutesLeft => feeding ? (feedEnds!.difference(DateTime.now()).inSeconds + 59) ~/ 60 : 0;
 
   bool channelOn(int i) => (channels >> i) & 1 == 1;
 
@@ -93,5 +103,6 @@ class LightState {
         waveRgb: waveRgb,
         identifying: identifying,
         presets: presets,
+        feedEnds: feedEnds,
       );
 }

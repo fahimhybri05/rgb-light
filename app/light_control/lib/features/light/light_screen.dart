@@ -16,6 +16,7 @@ import '../../widgets/lc_logo.dart';
 import '../../widgets/light_orb.dart';
 import 'color_tab.dart';
 import 'device_tab.dart';
+import 'feed_sheet.dart';
 import 'mix_tab.dart';
 import 'presets_tab.dart';
 import 'schedule_tab.dart';
@@ -406,6 +407,8 @@ class _HeroState extends State<_Hero> {
         ? statusText(widget.conn.status)
         : s == null
             ? ''
+            : s.feeding
+                ? 'Feeding light · ${s.feedMinutesLeft} min left'
             : !s.on
                 ? 'Off · tap orb to turn on'
                 : s.identifying
@@ -515,7 +518,28 @@ class _HeroState extends State<_Hero> {
                     style: LcText.small.copyWith(color: on ? p.textPrimary : p.textSecondary, fontSize: widget.compact ? 12 : 13),
                   ),
                 ),
-                if (online) ...[
+                // The feed button only in aquarium mode, but Stop always
+                // shows while a feed runs, so one started elsewhere can end.
+                if (online && widget.conn.supportsFeed && (AppScope.of(context).store.aquarium || s?.feeding == true)) ...[
+                  const SizedBox(height: Lc.s2),
+                  s?.feeding == true
+                      ? FilledButton.tonalIcon(
+                          onPressed: () => widget.conn.send(Protocol.feedStop()).catchError((_) {}),
+                          style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
+                          icon: const Icon(Icons.stop_rounded, size: 18),
+                          label: const Text('Stop feeding'),
+                        )
+                      : OutlinedButton.icon(
+                          onPressed: () async {
+                            final v = await pickFeed(context);
+                            if (v == null) return;
+                            widget.conn.send(Protocol.feed(v.$1, v.$2)).catchError((_) {});
+                          },
+                          style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                          icon: const Icon(Icons.set_meal_rounded, size: 18),
+                          label: const Text('Feed'),
+                        ),
+                ] else if (online) ...[
                   const SizedBox(height: Lc.s2),
                   Text('Drag ring for hue · tap orb for power', style: LcText.small.copyWith(fontSize: 11.5, color: p.textSecondary)),
                 ],

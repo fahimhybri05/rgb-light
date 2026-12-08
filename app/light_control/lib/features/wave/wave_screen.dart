@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,6 +8,7 @@ import '../../app_scope.dart';
 import '../../ble/light_connection.dart';
 import '../../ble/protocol.dart';
 import '../../core/wave_curve.dart';
+import '../../core/home_templates.dart';
 import '../../core/wave_templates.dart';
 import '../../models/wave_program.dart';
 import '../../theme/app_theme.dart';
@@ -49,6 +51,8 @@ class _WaveScreenState extends State<WaveScreen> {
   double? _playSec;
   double _nowSec = _secondsNow();
   bool _ready = false;
+  int _tab = 0; // 0 points, 1 pulses, 2 templates
+  bool _full = false; // the full-screen chart
 
   static double _secondsNow() {
     final n = DateTime.now();
@@ -72,7 +76,7 @@ class _WaveScreenState extends State<WaveScreen> {
     if (_ready) return;
     _ready = true;
     _conn = AppScope.of(context).lights.of(widget.lightId);
-    _saved = _conn.config?.waves ?? const WaveWeek();
+    _saved = _norm(_conn.config?.waves ?? const WaveWeek());
     _week = _saved;
     _slot = _todaySlot();
     _conn.addListener(_onConn);
@@ -89,20 +93,52 @@ class _WaveScreenState extends State<WaveScreen> {
     return i < 0 || !_adv ? 0 : i;
   }
 
-  /// The light's waves changed (another phone, a read): follow them unless editing.
+  /// Every slot's points in the order the editor keeps them (sorted on a day
+  /// with the light's sun), so a wave read back compares equal to the one saved.
+  WaveWeek _norm(WaveWeek w) {
+    var out = w;
+    for (var i = 0; i < WaveProgram.slots; i++) {
+      final n = WaveProgram.normalize(w[i].points, _sun);
+      if (!listEquals(n, w[i].points)) out = out.withSlot(i, w[i].copyWith(points: n));
+    }
+    return out;
+  }
+
+  /// Keeps the selected point selected when the open slot's points change
+  /// (same point found again by value), or clears the selection.
+  int? _remapSel(WaveProgram from, WaveProgram to) {
+    final i = _sel;
+    if (i == null || i >= from.points.length) return null;
+    final j = to.points.indexOf(from.points[i]);
+    return j < 0 ? null : j;
+  }
+
+  /// The light's waves changed (another phone, a read): follow them. Slots the
+  /// user is editing keep the edits; the others take the light's version, so a
+  /// later save never puts back an old copy of them.
   void _onConn() {
-    final dev = _conn.config?.waves;
     if (!mounted) return;
+    final raw = _conn.config?.waves;
+    if (raw == null) {
+      setState(() {});
+      return;
+    }
+    final dev = _norm(raw);
     setState(() {
-      if (dev != null && dev != _saved) {
-        if (!_dirty) _week = dev;
-        _saved = dev;
+      if (dev == _saved) return;
+      var week = _week;
+      for (var i = 0; i < WaveProgram.slots; i++) {
+        if (_week[i] == _saved[i]) week = week.withSlot(i, dev[i]);
       }
+      _sel = _remapSel(_w, week[_slot]);
+      _saved = dev;
+      _week = week;
     });
   }
 
   @override
   void dispose() {
+    if (_full) _restoreScreen();
     _conn.removeListener(_onConn);
     _clock?.cancel();
     _stopPlay(silent: true);
@@ -290,6 +326,7 @@ class _WaveScreenState extends State<WaveScreen> {
   // ---------- save ----------
   Future<void> _save() async {
     setState(() => _saving = true);
+    final edited = _week;
     try {
       var week = _week;
       for (var i = 0; i < WaveProgram.slots; i++) {
@@ -301,11 +338,16 @@ class _WaveScreenState extends State<WaveScreen> {
       for (var i = 0; i < (_adv ? WaveProgram.slots : 1); i++) {
         if (week[i] != _saved[i]) await _conn.writeWave(week[i], slot: i);
       }
+      if (!mounted) return;
       setState(() {
         _saved = week;
-        _week = week;
+        // edits made while saving stay; they are the next save
+        if (_week == edited) {
+          _sel = _remapSel(_w, week[_slot]);
+          _week = week;
+        }
       });
-      if (mounted) toast(context, 'Wave saved to ${_conn.config?.name ?? 'the light'}');
+      toast(context, 'Wave saved to ${_conn.config?.name ?? 'the light'}');
     } catch (e) {
       if (mounted) toast(context, 'The light did not take the wave. Check the connection and try again.');
     }
@@ -330,8 +372,10 @@ class _WaveScreenState extends State<WaveScreen> {
     if (!ok) return;
     _stopPlay(silent: true);
     setState(() => _playSec = null);
-    _set(t.wave.copyWith(days: _w.used ? _w.days : WaveDays.all));
+    // an unused slot takes the days no other slot has (none left: it stays off)
+    _set(t.wave.copyWith(days: _w.used ? _w.days : _week.freeDays));
     _lastEdit = DateTime(0);
+    setState(() => _tab = 0);
     _chart.currentState?.fitDay();
   }
 
@@ -383,9 +427,236 @@ class _WaveScreenState extends State<WaveScreen> {
     if (mounted) toast(context, 'Template "${name.trim()}" saved');
   }
 
+  // ---------- full-screen chart ----------
+  /// The chart over the whole screen, sideways, to shape the wave by hand.
+  void _enterFull() {
+    _stopPlay(silent: true);
+    setState(() {
+      _playSec = null;
+      _full = true;
+    });
+    SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  void _exitFull() {
+    setState(() => _full = false);
+    _restoreScreen();
+  }
+
+  static void _restoreScreen() {
+    // Turn back to portrait first: with auto-rotate off, clearing the lock
+    // alone leaves the phone sideways. Then free it again for auto-rotate.
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    Future.delayed(const Duration(milliseconds: 800), () => SystemChrome.setPreferredOrientations(const []));
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
+  /// The open point moved by [dt] seconds, or its brightness by [dbr].
+  void _nudge({int dt = 0, int dbr = 0}) {
+    final i = _sel;
+    if (i == null) return;
+    final pt = _w.points[i];
+    final t = (pt.timeOn(_sun) + dt) % 86400;
+    final moved = (dt == 0 ? pt : pt.movedTo(t, _sun)).copyWith(br: (pt.br + dbr).clamp(0, 100));
+    final at = _replacePoint(i, moved);
+    if (at >= 0) {
+      _preview(_w.points[at], ms: 1500);
+      _chart.currentState?.reveal(_w.points[at].timeOn(_sun).toDouble());
+    }
+  }
+
+  Future<void> _pickPointTime() async {
+    final i = _sel;
+    if (i == null) return;
+    final t = await pickTime(context, _w.points[i].timeOn(_sun));
+    if (t == null || !mounted || _sel != i) return;
+    final at = _replacePoint(i, _w.points[i].movedTo(t, _sun));
+    if (at >= 0) _chart.currentState?.reveal(_w.points[at].timeOn(_sun).toDouble());
+  }
+
+  Future<void> _pickPointColor() async {
+    final i = _sel;
+    if (i == null) return;
+    var cur = _w.points[i];
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setSheet) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s5),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              Text('Point color', style: LcText.heading.copyWith(color: Lc.of(c).textPrimary)),
+              const SizedBox(height: Lc.s3),
+              ColorChoice(
+                rgb: cur.rgb,
+                ownRgb: _own,
+                onChanged: (v) {
+                  final idx = _sel;
+                  if (idx == null) return;
+                  final next = v == null ? _w.points[idx].copyWith(clearColor: true) : _w.points[idx].copyWith(rgb: v);
+                  final at = _replacePoint(idx, next);
+                  if (v != null && !_w.colorOn) _set(_w.copyWith(colorOn: true), select: at < 0 ? null : at);
+                  if (at >= 0) _preview(_w.points[at]);
+                  setSheet(() => cur = next);
+                },
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _fullScreen(BuildContext context, Color accent, Color liveColor, double liveBr) {
+    final p = Lc.of(context);
+    final playing = _playSec != null;
+    final sec = (_playSec ?? _nowSec).floor();
+    return Scaffold(
+      backgroundColor: p.bg,
+      body: Stack(children: [
+        AmbientBleed(colors: [liveColor], intensity: _w.isOn ? (0.3 + 0.6 * (liveBr.clamp(0, 100) / 100)) : 0.3),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Lc.s2, Lc.s1, Lc.s2, Lc.s2),
+            child: Column(children: [
+              Row(children: [
+                IconButton(tooltip: 'Close full screen', onPressed: _exitFull, icon: const Icon(Icons.fullscreen_exit_rounded)),
+                LightOrb(color: liveColor, on: liveBr > 0, brightness: liveBr.round(), glow: 0.7, size: 22),
+                const SizedBox(width: Lc.s2),
+                Text('${hhmmss(sec)} · ${liveBr.round()}%', style: LcText.number.copyWith(color: p.textPrimary, fontSize: 13)),
+                const SizedBox(width: Lc.s3),
+                if (_adv)
+                  Flexible(
+                    child: Text(WaveDays.text(_w.days),
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: LcText.small.copyWith(color: p.textSecondary)),
+                  ),
+                const Spacer(),
+                if (_w.points.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: _togglePlay,
+                    icon: Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+                    label: Text(playing ? 'Stop' : 'Play day'),
+                  ),
+                IconButton(tooltip: 'Undo', onPressed: _undo.isEmpty ? null : _undoStep, icon: const Icon(Icons.undo_rounded)),
+                IconButton(tooltip: 'Redo', onPressed: _redo.isEmpty ? null : _redoStep, icon: const Icon(Icons.redo_rounded)),
+                if (_dirty) ...[
+                  const SizedBox(width: Lc.s1),
+                  FilledButton(
+                    onPressed: _canSave ? _save : null,
+                    child: Text(_saving ? 'Saving…' : 'Save'),
+                  ),
+                ],
+              ]),
+              const SizedBox(height: Lc.s1),
+              Expanded(
+                child: GlassCard(
+                  padding: const EdgeInsets.fromLTRB(Lc.s1, Lc.s2, Lc.s1, Lc.s1),
+                  child: _chart_(accent),
+                ),
+              ),
+              const SizedBox(height: Lc.s2),
+              SizedBox(height: 52, child: _sel == null ? _fullHint(context) : _fullPointBar(context, accent)),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _fullHint(BuildContext context) {
+    final p = Lc.of(context);
+    return Row(children: [
+      const SizedBox(width: Lc.s2),
+      Expanded(
+        child: Text(
+          _chart.currentState != null && _chart.currentState!.span < 86400
+              ? _rangeText()
+              : '${_lightSecs == null ? '' : '${_rangeText()} · '}drag a point to move it, double-tap to add one',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: LcText.small.copyWith(color: _tooLong ? _warn : p.textSecondary),
+        ),
+      ),
+      IconButton(tooltip: 'Zoom out', onPressed: () => _chart.currentState?.zoom(0.5), icon: const Icon(Icons.zoom_out_rounded)),
+      IconButton(tooltip: 'Zoom in', onPressed: () => _chart.currentState?.zoom(2), icon: const Icon(Icons.zoom_in_rounded)),
+      IconButton(tooltip: 'Whole day', onPressed: () => _chart.currentState?.fitDay(), icon: const Icon(Icons.fit_screen_rounded)),
+    ]);
+  }
+
+  /// The open point, under the chart: step through, time, brightness, color.
+  Widget _fullPointBar(BuildContext context, Color accent) {
+    final p = Lc.of(context);
+    final i = _sel!;
+    final pt = _w.points[i];
+    Widget round(IconData icon, String tip, VoidCallback? on) =>
+        IconButton(tooltip: tip, visualDensity: VisualDensity.compact, onPressed: on, icon: Icon(icon));
+    return GlassCard(
+      padding: const EdgeInsets.symmetric(horizontal: Lc.s1),
+      child: Row(children: [
+        round(Icons.chevron_left_rounded, 'Previous point', () => _stepPoint(-1)),
+        Text('${i + 1}/${_w.points.length}', style: LcText.small.copyWith(color: p.textSecondary)),
+        round(Icons.chevron_right_rounded, 'Next point', () => _stepPoint(1)),
+        _divider(p),
+        round(Icons.remove_rounded, '1 minute earlier', () => _nudge(dt: -60)),
+        TextButton(
+          onPressed: _pickPointTime,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(hhmmss(pt.timeOn(_sun)), style: LcText.number.copyWith(color: p.textPrimary)),
+            if (pt.onSun) Text(sunText(pt), style: LcText.small.copyWith(color: p.textSecondary, fontSize: 10)),
+          ]),
+        ),
+        round(Icons.add_rounded, '1 minute later', () => _nudge(dt: 60)),
+        _divider(p),
+        round(Icons.brightness_low_rounded, 'Dimmer', () => _nudge(dbr: -1)),
+        SizedBox(
+          width: 48,
+          child: Text('${pt.br}%', textAlign: TextAlign.center, style: LcText.number.copyWith(color: p.textPrimary)),
+        ),
+        round(Icons.brightness_high_rounded, 'Brighter', () => _nudge(dbr: 1)),
+        _divider(p),
+        Tooltip(
+          message: 'Color',
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: _pickPointColor,
+            child: Padding(
+              padding: const EdgeInsets.all(Lc.s2),
+              child: Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: rgbColor(pt.rgb ?? _own),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: p.border, width: 2),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const Spacer(),
+        round(Icons.delete_outline_rounded, 'Delete point', () => _deletePoint(i)),
+        round(Icons.close_rounded, 'Done', () => setState(() => _sel = null)),
+      ]),
+    );
+  }
+
+  Widget _divider(LcPalette p) => Container(width: 1, height: 26, margin: const EdgeInsets.symmetric(horizontal: Lc.s1), color: p.border);
+
+  void _stepPoint(int d) {
+    if (_sel == null || _w.points.isEmpty) return;
+    final i = (_sel! + d) % _w.points.length;
+    setState(() => _sel = i);
+    _chart.currentState?.reveal(_w.points[i].timeOn(_sun).toDouble());
+    _preview(_w.points[i]);
+  }
+
   // ---------- UI ----------
   @override
   Widget build(BuildContext context) {
+    if (_sel != null && _sel! >= _w.points.length) _sel = null; // never point past the list
     final p = Lc.of(context);
     final s = _conn.state;
     final accent = s == null ? p.brand : Lc.accentFrom(s.color, isDark: p.isDark);
@@ -400,265 +671,298 @@ class _WaveScreenState extends State<WaveScreen> {
     final liveColor = rgbColor(liveRgb);
 
     return PopScope(
-      canPop: !_dirty,
+      canPop: !_dirty && !_full,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        if (_full) {
+          _exitFull();
+          return;
+        }
         if (await _confirmLeave() && context.mounted) {
           setState(() => _week = _saved);
           Navigator.of(context).pop();
         }
       },
-      child: Scaffold(
-        backgroundColor: p.bg,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          titleSpacing: 0,
-          title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Light wave', style: LcText.heading.copyWith(color: p.textPrimary)),
-            Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: LcText.small.copyWith(color: p.textSecondary)),
-          ]),
-          actions: [
-            IconButton(
-              tooltip: 'Undo',
-              visualDensity: VisualDensity.compact,
-              onPressed: _undo.isEmpty ? null : _undoStep,
-              icon: const Icon(Icons.undo_rounded),
-            ),
-            IconButton(
-              tooltip: 'Redo',
-              visualDensity: VisualDensity.compact,
-              onPressed: _redo.isEmpty ? null : _redoStep,
-              icon: const Icon(Icons.redo_rounded),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'More',
-              onSelected: (v) {
-                switch (v) {
-                  case 'tpl':
-                    _saveTemplate();
-                  case 'revert':
-                    _setWeek(_saved);
-                  case 'clear':
-                    _set(_w.copyWith(points: const []));
-                  case 'slot':
-                    _removeSlot();
-                  case 'loc':
-                    _pickLocation();
-                  case 'live':
-                    setState(() => _live = !_live);
-                }
-              },
-              itemBuilder: (_) => [
-                CheckedPopupMenuItem(value: 'live', checked: _live, child: const Text('Preview on the light')),
-                const PopupMenuItem(value: 'tpl', child: Text('Save as template')),
-                PopupMenuItem(value: 'revert', enabled: _dirty, child: const Text('Undo all changes')),
-                PopupMenuItem(value: 'clear', enabled: _w.points.isNotEmpty, child: const Text('Remove all points')),
-                if (_adv) ...[
-                  PopupMenuItem(value: 'loc', enabled: _conn.isOnline, child: const Text('Light location')),
-                  PopupMenuItem(
-                    value: 'slot',
-                    enabled: _week.slots.where((w) => w.used).length > 1 || _slot != 0,
-                    child: const Text('Remove this wave'),
+      child: _full
+          ? _fullScreen(context, accent, liveColor, liveBr)
+          : Scaffold(
+              backgroundColor: p.bg,
+              appBar: AppBar(
+                backgroundColor: Colors.transparent,
+                surfaceTintColor: Colors.transparent,
+                titleSpacing: 0,
+                title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Light wave', style: LcText.heading.copyWith(color: p.textPrimary)),
+                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: LcText.small.copyWith(color: p.textSecondary)),
+                ]),
+                actions: [
+                  IconButton(tooltip: 'Undo', onPressed: _undo.isEmpty ? null : _undoStep, icon: const Icon(Icons.undo_rounded)),
+                  IconButton(tooltip: 'Redo', onPressed: _redo.isEmpty ? null : _redoStep, icon: const Icon(Icons.redo_rounded)),
+                  PopupMenuButton<String>(
+                    tooltip: 'More',
+                    onSelected: (v) {
+                      switch (v) {
+                        case 'tpl':
+                          _saveTemplate();
+                        case 'revert':
+                          _setWeek(_saved);
+                        case 'clear':
+                          _set(_w.copyWith(points: const []));
+                        case 'loc':
+                          _pickLocation();
+                        case 'live':
+                          setState(() => _live = !_live);
+                        case 'about':
+                          _about();
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      CheckedPopupMenuItem(value: 'live', checked: _live, child: const Text('Preview on the light')),
+                      const PopupMenuItem(value: 'tpl', child: Text('Save as template')),
+                      PopupMenuItem(value: 'revert', enabled: _dirty, child: const Text('Undo all changes')),
+                      PopupMenuItem(value: 'clear', enabled: _w.points.isNotEmpty, child: const Text('Remove all points')),
+                      if (_adv) PopupMenuItem(value: 'loc', enabled: _conn.isOnline, child: const Text('Light location')),
+                      const PopupMenuItem(value: 'about', child: Text('How the wave works')),
+                    ],
                   ),
                 ],
-              ],
-            ),
-          ],
-        ),
-        body: Stack(
-          children: [
-            AmbientBleed(
-              colors: [liveColor],
-              intensity: _w.isOn ? (0.35 + 0.85 * (liveBr.clamp(0, 100) / 100)) : 0.35,
-            ),
-            SafeArea(
-              top: false,
-              child: Column(children: [
-                if (!_conn.supportsWave && _conn.info != null)
-                  _UpdateBanner(
-                    lightId: widget.lightId,
-                    text: 'This light\'s firmware only knows the 24-hour wave. Update it to save this wave.',
-                  )
-                else if (_conn.supportsWave && !_conn.supportsWeek)
-                  _UpdateBanner(
-                    lightId: widget.lightId,
-                    soft: true,
-                    text: 'Update the firmware for weekday waves, sunrise and sunset, smooth low dimming and pulse shapes.',
+              ),
+              body: Stack(
+                children: [
+                  AmbientBleed(
+                    colors: [liveColor],
+                    intensity: _w.isOn ? (0.35 + 0.85 * (liveBr.clamp(0, 100) / 100)) : 0.35,
                   ),
-                if (!_conn.isOnline) const _OfflineBanner(),
-                if (_adv) _daysBar(context, accent),
-                Expanded(
-                  child: landscape
-                      ? Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                          Expanded(flex: 3, child: _chartBlock(context, accent, liveColor, liveBr)),
-                          Expanded(flex: 2, child: _controls(context, accent)),
-                        ])
-                      : Column(children: [
-                          SizedBox(
-                            height: (media.size.height * (_adv ? 0.31 : 0.35)).clamp(198, 340).toDouble(),
-                            child: _chartBlock(context, accent, liveColor, liveBr),
-                          ),
-                          Expanded(child: _controls(context, accent)),
-                        ]),
-                ),
-                _saveBar(context, accent),
-              ]),
+                  SafeArea(
+                    top: false,
+                    child: Column(children: [
+                      if (!_conn.supportsWave && _conn.info != null)
+                        _UpdateBanner(
+                          lightId: widget.lightId,
+                          text: 'This light\'s firmware only knows the 24-hour wave. Update it to save this wave.',
+                        )
+                      else if (_conn.supportsWave && !_conn.supportsWeek)
+                        _UpdateBanner(
+                          lightId: widget.lightId,
+                          soft: true,
+                          text: 'Update the firmware for weekday waves, sunrise and sunset, smooth low dimming and pulse shapes.',
+                        ),
+                      if (!_conn.isOnline) const _OfflineBanner(),
+                      if (_adv) _slotBar(context),
+                      Expanded(
+                        child: landscape
+                            ? Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                                Expanded(flex: 3, child: _chartBlock(context, accent, liveColor, liveBr)),
+                                Expanded(flex: 2, child: _tabs(context, accent)),
+                              ])
+                            : Column(children: [
+                                SizedBox(
+                                  height: (media.size.height * 0.36).clamp(230, 400).toDouble(),
+                                  child: _chartBlock(context, accent, liveColor, liveBr),
+                                ),
+                                Expanded(child: _tabs(context, accent)),
+                              ]),
+                      ),
+                      _saveBar(context, accent),
+                    ]),
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
-      ),
     );
   }
+
+  void _about() => showDialog<void>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('How the wave works'),
+          content: const Text(
+            'The wave runs on the light by itself, using the clock, date and time zone the app sets when it '
+            'connects. Daylight saving changes on its own.\n\n'
+            'Moving brightness by hand or using a preset pauses the wave until midnight.\n\n'
+            'Each wave runs on the days you pick. Days without a wave keep the light\'s own brightness.',
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+        ),
+      );
+
+  /// The chart itself, in the page or full screen (one at a time: same key).
+  Widget _chart_(Color accent) => _w.points.isEmpty
+      ? EmptyHint(onAdd: () => _addPoint(largestGapMid(_w.points, _sun), 60))
+      : WaveChart(
+          key: _chart,
+          wave: _w,
+          ownRgb: _own,
+          accent: accent,
+          sun: _sun,
+          selected: _sel,
+          nowSec: _playSec == null ? _nowSec : null,
+          playSec: _playSec,
+          onSelect: (i) {
+            setState(() => _sel = i);
+            if (i != null) _preview(_w.points[i]);
+          },
+          onMove: (i, t, br) {
+            final pt = _w.points[i].movedTo(t, _sun).copyWith(br: br);
+            final at = _replacePoint(i, pt);
+            if (at >= 0) _preview(_w.points[at]);
+          },
+          onMoveEnd: () => _sel == null ? null : _preview(_w.points[_sel!], ms: 1200),
+          onAdd: (t, br) => _addPoint(t, br),
+          onRange: (_, _) => setState(() {}),
+        );
 
   Widget _chartBlock(BuildContext context, Color accent, Color liveColor, double liveBr) {
     final p = Lc.of(context);
     final s = _conn.state;
-    final compact = MediaQuery.sizeOf(context).width < 360;
     final playing = _playSec != null;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Lc.s3, 0, Lc.s3, Lc.s1),
+      padding: const EdgeInsets.fromLTRB(Lc.s3, 0, Lc.s3, 0),
       child: Column(children: [
         Row(children: [
-          LightOrb(
-            color: liveColor,
-            on: liveBr > 0,
-            brightness: liveBr.round(),
-            glow: 0.75,
-            size: 26,
-          ),
+          LightOrb(color: liveColor, on: liveBr > 0, brightness: liveBr.round(), glow: 0.75, size: 24),
           const SizedBox(width: Lc.s2),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  playing
-                      ? '${hhmmss(_playSec!.floor())} · ${liveBr.round()}%'
-                      : '${hhmmss(_nowSec.floor())} · ${liveBr.round()}%${s?.waveHeld == true ? ' · paused' : ''}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: LcText.number.copyWith(color: p.textPrimary, fontSize: compact ? 11.5 : 12.5),
-                ),
-              ],
+            child: Text(
+              playing
+                  ? '${hhmmss(_playSec!.floor())} · ${liveBr.round()}%'
+                  : 'Now ${hhmm(_nowSec.floor() ~/ 60)} · ${liveBr.round()}%${s?.waveHeld == true ? ' · paused' : ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: LcText.number.copyWith(color: p.textPrimary, fontSize: 13),
             ),
           ),
-          if (_w.points.isNotEmpty) ...[
-            TactilePress(
-              onTap: _togglePlay,
-              child: Container(
-                padding: EdgeInsets.symmetric(horizontal: compact ? Lc.s2 : 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: playing ? accent.withValues(alpha: 0.26) : p.surfaceHigh,
-                  borderRadius: BorderRadius.circular(Lc.rPill),
-                  border: Border.all(color: playing ? accent : p.border),
-                ),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(
-                    playing ? Icons.stop_rounded : Icons.play_arrow_rounded,
-                    size: 16,
-                    color: playing ? p.textPrimary : accent,
-                  ),
-                  const SizedBox(width: 2),
-                  Text(
-                    playing ? 'Stop' : 'Play',
-                    style: LcText.small.copyWith(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: p.textPrimary,
-                    ),
-                  ),
-                ]),
+          if (_w.points.isNotEmpty)
+            TextButton.icon(
+              onPressed: _togglePlay,
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              icon: Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded, size: 20),
+              label: Text(playing ? 'Stop' : 'Play day'),
+            ),
+        ]),
+        const SizedBox(height: Lc.s1),
+        Expanded(
+          child: Stack(children: [
+            Positioned.fill(
+              child: GlassCard(
+                padding: const EdgeInsets.fromLTRB(Lc.s1, Lc.s2, Lc.s1, Lc.s1),
+                child: _chart_(accent),
               ),
             ),
-            const SizedBox(width: 6),
-          ],
-          _ToggleChip(
-            label: compact ? 'Dim' : 'Brightness',
-            on: _w.curveOn,
-            accent: accent,
-            onTap: () => _set(_w.copyWith(curveOn: !_w.curveOn), keepSel: true),
-          ),
-          const SizedBox(width: 6),
-          _ToggleChip(
-            label: 'Color',
-            on: _w.colorOn,
-            accent: accent,
-            onTap: () => _set(_w.copyWith(colorOn: !_w.colorOn), keepSel: true),
-          ),
-        ]),
-        const SizedBox(height: Lc.s2),
-        Expanded(
-          child: GlassCard(
-            padding: const EdgeInsets.fromLTRB(Lc.s1, Lc.s2, Lc.s1, Lc.s1),
-            child: _w.points.isEmpty
-                ? EmptyHint(onAdd: () => _addPoint(largestGapMid(_w.points, _sun), 60))
-                : WaveChart(
-                    key: _chart,
-                    wave: _w,
-                    ownRgb: _own,
-                    accent: accent,
-                    sun: _sun,
-                    selected: _sel,
-                    nowSec: _playSec == null ? _nowSec : null,
-                    playSec: _playSec,
-                    onSelect: (i) {
-                      setState(() => _sel = i);
-                      if (i != null) _preview(_w.points[i]);
-                    },
-                    onMove: (i, t, br) {
-                      final pt = _w.points[i].movedTo(t, _sun).copyWith(br: br);
-                      final at = _replacePoint(i, pt);
-                      if (at >= 0) _preview(_w.points[at]);
-                    },
-                    onMoveEnd: () => _sel == null ? null : _preview(_w.points[_sel!], ms: 1200),
-                    onAdd: (t, br) => _addPoint(t, br),
-                    onRange: (_, _) => setState(() {}),
-                  ),
-          ),
+            Positioned(
+              right: 4,
+              top: 4,
+              child: IconButton.filledTonal(
+                tooltip: 'Edit on a full-screen chart',
+                visualDensity: VisualDensity.compact,
+                onPressed: _enterFull,
+                icon: const Icon(Icons.open_in_full_rounded, size: 18),
+              ),
+            ),
+          ]),
         ),
-        const SizedBox(height: Lc.s1),
         Row(children: [
           Expanded(
-            child: Text(_rangeText(), style: LcText.small.copyWith(color: p.textSecondary, fontSize: 12)),
+            child: Text(_rangeText(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: LcText.small.copyWith(color: _tooLong ? _warn : p.textSecondary, fontSize: 12)),
           ),
           IconButton(
             tooltip: 'Zoom out',
             visualDensity: VisualDensity.compact,
             onPressed: () => _chart.currentState?.zoom(0.5),
-            icon: const Icon(Icons.zoom_out_rounded),
+            icon: const Icon(Icons.zoom_out_rounded, size: 20),
           ),
           IconButton(
             tooltip: 'Zoom in',
             visualDensity: VisualDensity.compact,
             onPressed: () => _chart.currentState?.zoom(2, around: _sel == null ? null : _w.points[_sel!].timeOn(_sun).toDouble()),
-            icon: const Icon(Icons.zoom_in_rounded),
+            icon: const Icon(Icons.zoom_in_rounded, size: 20),
           ),
-          TextButton(onPressed: () => _chart.currentState?.fitDay(), child: const Text('Whole day')),
+          IconButton(
+            tooltip: 'Whole day',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _chart.currentState?.fitDay(),
+            icon: const Icon(Icons.fit_screen_rounded, size: 20),
+          ),
         ]),
       ]),
     );
   }
 
-  String _rangeText() {
-    final c = _chart.currentState;
-    if (c == null || c.span >= 86400) return 'Double-tap to add a point · pinch to zoom';
-    return 'Showing ${hhmmss(c.from.floor())} to ${hhmmss(c.to.floor() % 86400)}';
+  // the photoperiod, worked out again only when the wave or sun changes
+  WaveProgram? _litWave;
+  SunTimes? _litSun;
+  int? _lit;
+  int? get _lightSecs {
+    if (!identical(_litWave, _w) || _litSun != _sun) {
+      _litWave = _w;
+      _litSun = _sun;
+      _lit = lightSeconds(_w, _sun);
+    }
+    return _lit;
   }
 
-  Widget _controls(BuildContext context, Color accent) {
+  static const _warn = Color(0xFFFFB454);
+  bool get _aquarium => AppScope.of(context).store.aquarium;
+  bool get _tooLong {
+    final c = _chart.currentState;
+    return _aquarium && (c == null || c.span >= 86400) && (_lightSecs ?? 0) > kAlgaeLightSeconds;
+  }
+
+  String _rangeText() {
+    final c = _chart.currentState;
+    if (c == null || c.span >= 86400) {
+      final lit = _lightSecs;
+      if (lit == null) return 'Drag points · double-tap to add';
+      return '${lightText(lit)} of light${_aquarium && lit > kAlgaeLightSeconds ? ' · over 8 h can grow algae in planted tanks' : ''}';
+    }
+    return 'Showing ${hhmm(c.from.floor() ~/ 60)} to ${hhmm(c.to.floor() % 86400 ~/ 60)}';
+  }
+
+  /// Points, pulses and templates, one at a time.
+  Widget _tabs(BuildContext context, Color accent) {
+    final n = _w.points.length, np = _w.pulses.where((u) => u.on).length;
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s1, Lc.s4, Lc.s2),
+        child: SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<int>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(value: 0, label: Text(n == 0 ? 'Points' : 'Points $n')),
+              ButtonSegment(value: 1, label: Text(np == 0 ? 'Pulses' : 'Pulses $np')),
+              const ButtonSegment(value: 2, label: Text('Templates')),
+            ],
+            selected: {_tab},
+            onSelectionChanged: (v) => setState(() => _tab = v.first),
+          ),
+        ),
+      ),
+      Expanded(
+        child: switch (_tab) {
+          1 => _pulsesTab(context, accent),
+          2 => _templatesTab(context, accent),
+          _ => _pointsTab(context, accent),
+        },
+      ),
+    ]);
+  }
+
+  Widget _pointsTab(BuildContext context, Color accent) {
     final p = Lc.of(context);
-    final store = AppScope.of(context).store;
-    final templates = [...kWaveTemplates, ...store.waveTemplates];
     return ListView(
-      padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s1, Lc.s4, Lc.s5),
+      padding: const EdgeInsets.fromLTRB(Lc.s4, 0, Lc.s4, Lc.s5),
       children: [
         if (_conn.state?.waveHeld == true)
           Padding(
             padding: const EdgeInsets.only(bottom: Lc.s3),
             child: GlassCard(
+              padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s2, Lc.s2, Lc.s2),
               child: Row(children: [
-                Expanded(child: Text('Paused until midnight because brightness was set by hand.', style: LcText.body.copyWith(color: p.textPrimary))),
+                Expanded(child: Text('Paused until midnight: brightness was set by hand.', style: LcText.small.copyWith(color: p.textPrimary))),
                 TextButton(onPressed: () => _conn.send(Protocol.waveResume()).catchError((_) {}), child: const Text('Resume')),
               ]),
             ),
@@ -683,15 +987,50 @@ class _WaveScreenState extends State<WaveScreen> {
             },
             onTurnColorsOn: () => _set(_w.copyWith(colorOn: true), keepSel: true),
             onDelete: () => _deletePoint(_sel!),
-            onStep: (d) {
-              final i = (_sel! + d) % _w.points.length;
-              setState(() => _sel = i);
-              _chart.currentState?.reveal(_w.points[i].timeOn(_sun).toDouble());
-              _preview(_w.points[i]);
-            },
+            onStep: _stepPoint,
             onClose: () => setState(() => _sel = null),
           )
-        else
+        else ...[
+          Wrap(runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('The wave sets', style: LcText.small.copyWith(color: p.textSecondary)),
+            const SizedBox(width: Lc.s2),
+            _ToggleChip(
+              label: 'Brightness',
+              on: _w.curveOn,
+              accent: accent,
+              onTap: () => _set(_w.copyWith(curveOn: !_w.curveOn), keepSel: true),
+            ),
+            const SizedBox(width: 6),
+            _ToggleChip(
+              label: 'Color',
+              on: _w.colorOn,
+              accent: accent,
+              onTap: () => _set(_w.copyWith(colorOn: !_w.colorOn), keepSel: true),
+            ),
+            // Moon only in aquarium mode, or when the wave already uses it,
+            // so it can be turned off again.
+            if (_conn.supportsFeed && (_aquarium || _w.moonOn)) ...[
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'Night levels up to 10 % follow the moon: dark at new moon, full at full moon',
+                child: _ToggleChip(
+                  label: 'Moon',
+                  on: _w.moonOn,
+                  accent: accent,
+                  onTap: () => _set(_w.copyWith(moonOn: !_w.moonOn), keepSel: true),
+                ),
+              ),
+            ],
+          ]),
+          if (_w.moonOn && _conn.supportsFeed)
+            Padding(
+              padding: const EdgeInsets.only(top: Lc.s2),
+              child: Text(
+                'Moon tonight: ${_conn.info?.moon ?? (moonLight(DateTime.now()) * 100).round()} % lit. Night levels up to 10 % follow it.',
+                style: LcText.small.copyWith(color: p.textSecondary),
+              ),
+            ),
+          const SizedBox(height: Lc.s3),
           PointList(
             points: _w.points,
             ownRgb: _own,
@@ -712,27 +1051,22 @@ class _WaveScreenState extends State<WaveScreen> {
               _chart.currentState?.reveal(t.toDouble());
             },
           ),
-        if (_adv) ...[
-          const SizedBox(height: Lc.s4),
-          _sunCard(context),
+          if (_adv) ...[
+            const SizedBox(height: Lc.s3),
+            _sunCard(context),
+          ],
         ],
-        const SizedBox(height: Lc.s5),
-        _SectionTitle(
-          'Pulses',
-          detail: 'Brightness rises and falls inside a time window. Where windows overlap, the first one wins.',
-          trailing: _w.pulses.length < WaveProgram.maxPulses
-              ? TextButton.icon(
-                  onPressed: () => _set(_w.copyWith(pulses: [..._w.pulses, const WavePulse()]), keepSel: true),
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('Add pulse'),
-                )
-              : null,
-        ),
-        if (_w.pulses.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: Lc.s2),
-            child: Text('No pulses. Add one to make the light breathe at set times.', style: LcText.small.copyWith(color: p.textSecondary)),
-          ),
+      ],
+    );
+  }
+
+  Widget _pulsesTab(BuildContext context, Color accent) {
+    final p = Lc.of(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(Lc.s4, 0, Lc.s4, Lc.s5),
+      children: [
+        Text('Brightness rises and falls inside a time window. Where windows overlap, the first one wins.',
+            style: LcText.small.copyWith(color: p.textSecondary)),
         for (var i = 0; i < _w.pulses.length; i++)
           Padding(
             padding: const EdgeInsets.only(top: Lc.s3),
@@ -746,105 +1080,180 @@ class _WaveScreenState extends State<WaveScreen> {
               onDelete: () => _set(_w.copyWith(pulses: [..._w.pulses]..removeAt(i)), keepSel: true),
             ),
           ),
-        const SizedBox(height: Lc.s5),
-        const _SectionTitle('Templates', detail: 'Start from a shape, then adjust it. Long-press one to rename, copy or delete it.'),
         const SizedBox(height: Lc.s3),
-        SizedBox(
-          height: 128,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: templates.length,
-            separatorBuilder: (_, _) => const SizedBox(width: Lc.s3),
-            itemBuilder: (context, i) {
-              final t = templates[i];
-              return SizedBox(
-                width: 168,
-                child: GlassCard(
-                  padding: const EdgeInsets.all(Lc.s3),
-                  onTap: () => _applyTemplate(t),
-                  onLongPress: () => _templateActions(t),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(child: WaveMini(wave: t.wave, ownRgb: _own, accent: accent)),
-                    const SizedBox(height: Lc.s2),
-                    Text(t.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: LcText.bodyStrong.copyWith(color: p.textPrimary, fontSize: 13.5)),
-                    Text(t.builtIn ? t.detailText : 'Yours', maxLines: 1, overflow: TextOverflow.ellipsis, style: LcText.small.copyWith(color: p.textSecondary, fontSize: 11.5)),
-                  ]),
-                ),
-              );
-            },
+        if (_w.pulses.length < WaveProgram.maxPulses)
+          OutlinedButton.icon(
+            onPressed: () => _set(_w.copyWith(pulses: [..._w.pulses, const WavePulse()]), keepSel: true),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: Text(_w.pulses.isEmpty ? 'Add a pulse' : 'Add another pulse'),
           ),
-        ),
-        const SizedBox(height: Lc.s4),
-        Text(
-          'The wave runs on the light by itself, using the clock, date and time zone the app sets when it '
-          'connects; daylight saving changes on its own. Moving brightness by hand or using a preset pauses '
-          'it until midnight.',
-          style: LcText.small.copyWith(color: p.textSecondary),
-        ),
       ],
     );
   }
 
-  /// One tab per wave (each for some weekdays), and the days of the open one.
-  Widget _daysBar(BuildContext context, Color accent) {
+  Widget _templatesTab(BuildContext context, Color accent) {
+    final p = Lc.of(context);
+    final store = AppScope.of(context).store;
+    final groups = <(String, List<WaveTemplate>)>[
+      for (final g in templatesFor(store.aquarium).$1) (g, templatesFor(store.aquarium).$2.where((t) => t.group == g).toList()),
+      if (store.waveTemplates.isNotEmpty) ('Yours', store.waveTemplates),
+    ];
+    return LayoutBuilder(builder: (context, box) {
+      final cols = box.maxWidth > 560 ? 3 : 2;
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(Lc.s4, 0, Lc.s4, Lc.s5),
+        children: [
+          Text('Tap one to start from it, then adjust. Long-press to copy, rename or delete.',
+              style: LcText.small.copyWith(color: p.textSecondary)),
+          for (final (title, list) in groups) ...[
+            const SizedBox(height: Lc.s4),
+            Text(title, style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
+            const SizedBox(height: Lc.s2),
+            GridView.count(
+              crossAxisCount: cols,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: Lc.s3,
+              crossAxisSpacing: Lc.s3,
+              childAspectRatio: 1.15,
+              children: [
+                for (final t in list)
+                  GlassCard(
+                    padding: const EdgeInsets.all(Lc.s3),
+                    onTap: () => _applyTemplate(t),
+                    onLongPress: () => _templateActions(t),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Expanded(child: WaveMini(wave: t.wave, ownRgb: _own, accent: accent)),
+                      const SizedBox(height: Lc.s2),
+                      Text(t.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: LcText.bodyStrong.copyWith(color: p.textPrimary, fontSize: 13.5)),
+                      Text(t.builtIn ? t.detailText : 'Yours',
+                          maxLines: 2, overflow: TextOverflow.ellipsis, style: LcText.small.copyWith(color: p.textSecondary, fontSize: 11.5, height: 1.25)),
+                    ]),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: Lc.s4),
+          OutlinedButton.icon(
+            onPressed: _w.points.isEmpty ? null : _saveTemplate,
+            icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+            label: const Text('Save this wave as a template'),
+          ),
+        ],
+      );
+    });
+  }
+
+  /// One chip per wave (each runs on some weekdays); "Days" picks the open one's days.
+  Widget _slotBar(BuildContext context) {
     final p = Lc.of(context);
     final today = _conn.state?.waveSlot ?? -2;
     final shown = [for (var i = 0; i < WaveProgram.slots; i++) if (_week[i].used || i == _slot) i];
     final canAdd = shown.length < WaveProgram.slots;
     final free = _week.freeDays;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Lc.s3, 0, Lc.s3, Lc.s2),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(children: [
-            for (final i in shown)
-              Padding(
-                padding: const EdgeInsets.only(right: Lc.s2),
-                child: ChoiceChip(
-                  selected: i == _slot,
-                  avatar: i == today ? Icon(Icons.today_rounded, size: 16, color: p.textPrimary) : null,
-                  label: Text(WaveDays.text(_week[i].days)),
-                  tooltip: i == today ? 'Runs today' : null,
-                  onSelected: (_) => setState(() {
-                    _slot = i;
-                    _sel = null;
-                  }),
+      padding: const EdgeInsets.fromLTRB(Lc.s3, 0, Lc.s2, Lc.s2),
+      child: Row(children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              for (final i in shown)
+                Padding(
+                  padding: const EdgeInsets.only(right: Lc.s2),
+                  child: ChoiceChip(
+                    selected: i == _slot,
+                    avatar: i == today ? Icon(Icons.today_rounded, size: 16, color: p.textPrimary) : null,
+                    label: Text(WaveDays.text(_week[i].days)),
+                    tooltip: i == today ? 'Runs today' : null,
+                    onSelected: (_) => setState(() {
+                      _slot = i;
+                      _sel = null;
+                    }),
+                  ),
                 ),
-              ),
-            if (canAdd)
-              ActionChip(
-                avatar: const Icon(Icons.add_rounded, size: 18),
-                label: Text(free == 0 ? 'Other days' : WaveDays.text(free)),
-                tooltip: 'A different wave for other days',
-                onPressed: _addSlot,
-              ),
-          ]),
-        ),
-        const SizedBox(height: Lc.s2),
-        Row(children: [
-          for (final d in WaveDays.order)
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: _DayDot(
-                  label: WaveDays.short[d].substring(0, 2),
-                  name: WaveDays.short[d],
-                  on: _w.days >> d & 1 == 1,
-                  elsewhere: _w.days >> d & 1 == 0 && free >> d & 1 == 0,
-                  accent: accent,
-                  onTap: () => _toggleDay(d),
+              if (canAdd)
+                ActionChip(
+                  avatar: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(free == 0 ? 'Other days' : WaveDays.text(free)),
+                  tooltip: 'A different wave for other days',
+                  onPressed: _addSlot,
                 ),
-              ),
-            ),
-        ]),
-        if (free != 0 && _week.slots.any((w) => w.used))
-          Padding(
-            padding: const EdgeInsets.only(top: Lc.s1),
-            child: Text('No wave on ${WaveDays.text(free)}: the light keeps its own brightness then.',
-                style: LcText.small.copyWith(color: p.textSecondary, fontSize: 12)),
+            ]),
           ),
+        ),
+        TextButton.icon(
+          onPressed: _daysSheet,
+          icon: const Icon(Icons.edit_calendar_rounded, size: 18),
+          label: const Text('Days'),
+        ),
       ]),
+    );
+  }
+
+  /// The weekdays of the open wave, and removing it.
+  Future<void> _daysSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(builder: (c, setSheet) {
+        final p = Lc.of(c);
+        final accent = p.brand;
+        final free = _week.freeDays;
+        final canRemove = _week.slots.where((w) => w.used).length > 1 || _slot != 0;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s4),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Days for this wave', style: LcText.heading.copyWith(color: p.textPrimary)),
+              const SizedBox(height: Lc.s1),
+              Text('A day taken here leaves the wave that had it. Dim days belong to another wave.',
+                  style: LcText.small.copyWith(color: p.textSecondary)),
+              const SizedBox(height: Lc.s4),
+              Row(children: [
+                for (final d in WaveDays.order)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: _DayDot(
+                        label: WaveDays.short[d].substring(0, 2),
+                        name: WaveDays.short[d],
+                        on: _w.days >> d & 1 == 1,
+                        elsewhere: _w.days >> d & 1 == 0 && free >> d & 1 == 0,
+                        accent: accent,
+                        onTap: () {
+                          _toggleDay(d);
+                          setSheet(() {});
+                        },
+                      ),
+                    ),
+                  ),
+              ]),
+              if (free != 0 && _week.slots.any((w) => w.used))
+                Padding(
+                  padding: const EdgeInsets.only(top: Lc.s3),
+                  child: Text('No wave on ${WaveDays.text(free)}: the light keeps its own brightness then.',
+                      style: LcText.small.copyWith(color: p.textSecondary)),
+                ),
+              const SizedBox(height: Lc.s4),
+              Row(children: [
+                if (canRemove)
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.pop(c);
+                      _removeSlot();
+                    },
+                    style: TextButton.styleFrom(foregroundColor: p.danger),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                    label: const Text('Remove this wave'),
+                  ),
+                const Spacer(),
+                FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Done')),
+              ]),
+            ]),
+          ),
+        );
+      }),
     );
   }
 
@@ -999,30 +1408,6 @@ class _DayDot extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _SectionTitle extends StatelessWidget {
-  final String title;
-  final String? detail;
-  final Widget? trailing;
-  const _SectionTitle(this.title, {this.detail, this.trailing});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Lc.of(context);
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Expanded(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(title, style: LcText.heading.copyWith(color: p.textPrimary)),
-          if (detail != null) ...[
-            const SizedBox(height: 2),
-            Text(detail!, style: LcText.small.copyWith(color: p.textSecondary)),
-          ],
-        ]),
-      ),
-      ?trailing,
-    ]);
   }
 }
 

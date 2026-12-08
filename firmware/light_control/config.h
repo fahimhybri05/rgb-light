@@ -3,8 +3,8 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION    "2.2.0"
-#define PROTO_VERSION 3
+#define FW_VERSION    "2.2.1"
+#define PROTO_VERSION 4
 
 // ---------- LEDs ----------
 // Same pins and color order as esp_32.ino (was D7/D6/D5 on the ESP8266)

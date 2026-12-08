@@ -108,7 +108,15 @@ class ConnectionManager extends ChangeNotifier {
     await Future.wait([for (final l in store.lights) _tryConnect(l.id)]);
   }
 
+  static final _macId = RegExp(r'^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$');
+
+  /// iOS names a light by a UUID it makes up when pairing. A light imported
+  /// from an Android export has only its MAC there: it can't be reached until
+  /// it is added from a scan, so it is neither tried nor scanned for.
+  bool _reachable(String id) => defaultTargetPlatform != TargetPlatform.iOS || !_macId.hasMatch(id);
+
   Future<void> _tryConnect(String id) async {
+    if (!_reachable(id)) return;
     final c = of(id);
     if (c.status != LinkStatus.offline || !_active) return;
     if (_busyLinks >= maxLinks) {
@@ -183,7 +191,7 @@ class ConnectionManager extends ChangeNotifier {
       _adapterOn &&
       _scanHolds == 0 &&
       _busyLinks < maxLinks &&
-      store.lights.any((l) => maybe(l.id)?.status != LinkStatus.online);
+      store.lights.any((l) => _reachable(l.id) && maybe(l.id)?.status != LinkStatus.online);
 
   /// Start or stop the background scan to match [_wantScan].
   Future<void> _updateScan() async {

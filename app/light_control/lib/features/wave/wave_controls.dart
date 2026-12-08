@@ -309,16 +309,6 @@ class PointList extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Points', style: LcText.heading.copyWith(color: p.textPrimary)),
-            Text('${points.length} of ${WaveProgram.maxPoints}. Tap one to set its exact time, brightness and color.',
-                style: LcText.small.copyWith(color: p.textSecondary)),
-          ]),
-        ),
-      ]),
-      const SizedBox(height: Lc.s3),
-      Row(children: [
-        Expanded(
           child: OutlinedButton.icon(
             onPressed: full ? null : onAddNow,
             icon: const Icon(Icons.schedule_rounded, size: 18),
@@ -334,7 +324,12 @@ class PointList extends StatelessWidget {
           ),
         ),
       ]),
-      const SizedBox(height: Lc.s3),
+      if (points.isNotEmpty) ...[
+        const SizedBox(height: Lc.s2),
+        Text('${points.length} of ${WaveProgram.maxPoints} · tap one to edit it',
+            style: LcText.small.copyWith(color: p.textSecondary, fontSize: 12)),
+        const SizedBox(height: Lc.s2),
+      ],
       if (points.isNotEmpty)
         GlassCard(
           padding: const EdgeInsets.symmetric(vertical: Lc.s1),
@@ -343,7 +338,7 @@ class PointList extends StatelessWidget {
               InkWell(
                 onTap: () => onPick(i),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Lc.s4, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: Lc.s4, vertical: 8),
                   child: Row(children: [
                     Container(
                       width: 14,
@@ -374,8 +369,8 @@ class PointList extends StatelessWidget {
                     ),
                     const SizedBox(width: Lc.s3),
                     SizedBox(
-                      width: 40,
-                      child: Text('${points[i].br}%', textAlign: TextAlign.right, style: LcText.number.copyWith(color: p.textSecondary)),
+                      width: 52,
+                      child: Text('${points[i].br}%', maxLines: 1, softWrap: false, textAlign: TextAlign.right, style: LcText.number.copyWith(color: p.textSecondary)),
                     ),
                   ]),
                 ),

@@ -89,10 +89,17 @@ class _ColorTabState extends State<ColorTab> {
               format: (v) => '${v.round()}°',
               colors: const [Color(0xFFFF0000), Color(0xFFFFFF00), Color(0xFF00FF00), Color(0xFF00FFFF), Color(0xFF0000FF), Color(0xFFFF00FF), Color(0xFFFF0000)],
               onChanged: (v) {
-                setState(() => _hue = v);
+                setState(() {
+                  _hue = v;
+                  // a white light has no hue to turn: give it full color, or the slider does nothing
+                  if ((_sat ?? _deviceHsv.saturation) < 0.05) _sat = 1;
+                });
                 _sendColor();
               },
-              onChangeEnd: (_) => setState(() => _hue = null),
+              onChangeEnd: (_) => setState(() {
+                _hue = null;
+                _sat = null;
+              }),
             ),
             const SizedBox(height: Lc.s4),
             LcSlider(

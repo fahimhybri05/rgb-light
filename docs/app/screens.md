@@ -44,21 +44,28 @@ Shown on first launch when no lights are stored and onboarding has not been dism
 | Color | `color_tab.dart` | Brightness, Hue, and Saturation sliders (live while dragging), plus 4 Kelvin **Whites** (*Candle 2000K*, *Warm 2700K*, *Soft 4000K*, *Daylight 5500K*) and 9 **Atmosphere** swatches (*Amber*, *Coral*, *Crimson*, *Emerald*, *Lagoon*, *Ocean*, *Iris*, *Magenta*, *UV*). |
 | Mix | `mix_tab.dart` | Red, green, and blue channel sliders and switches. |
 | Presets | `presets_tab.dart` | 2×2 frosted cards with `LightOrb` swatches, an active glow border when matching the light's current look, and a scheduled-time badge when scheduled; tap to use, long-press or tap **Save** (shows `LcLoader` while saving in Schedule/Wave). |
-| Routines | `schedule_tab.dart`, `wave_tab.dart` | Sub-toggle between **Schedule** (daily on/off + 4 preset times) and **Light wave**: a summary (the day's curve with a "now" dot, what the wave does, the brightness now, Resume when paused) and **Open wave editor**. |
+| Routines | `schedule_tab.dart`, `wave_tab.dart` | Sub-toggle between **Schedule** (daily on/off + 4 preset times) and **Light wave**: a summary (the day's curve with a "now" dot, what the wave does, hours of light a day, the brightness now, Resume when paused), **Open wave editor**, and (firmware 2.2.1) **Algae control**: all light 10–50 % lower for 3–21 days, then normal by itself, with the days left and **Stop**. |
 | Device | `device_tab.dart` | Rename, find this light (blink), copy settings to other lights, change PIN, update firmware, device diagnostics (pull to refresh), factory reset, forget light. |
+
+**Feeding light** (firmware 2.2.1): a **Feed** button under the light page's status pill opens a sheet (5–60 min, brightness; remembered) and starts it; while it runs the pill reads "Feeding light · N min left" and the button turns into **Stop feeding**. Groups have **Feed all**.
 
 ## Wave editor (`features/wave/`)
 
 Full screen, opened from the light's Light wave section. `wave_screen.dart` holds the screen; `wave_controls.dart` the time, point, color and pulse controls; `location_sheet.dart` the light's location.
 
-- **Weekday waves** (protocol 3): a tab per wave, named by its days ("Every day", "Mon–Fri", "Sat, Sun"), with a calendar icon on the one the light runs today, and **+** to add a wave for other days (it starts as a copy). Under the tabs, a toggle per weekday, Monday first: turning a day on here takes it from the other wave that had it. A line names days no wave covers. **Remove this wave** (menu) gives its days to the first wave left. Up to 3 waves.
+The page has three parts, top to bottom: a row of waves, the chart, and three tabs (**Points**, **Pulses**, **Templates**) of which one shows at a time. The Save bar appears only with unsaved changes.
+
+- **Weekday waves** (protocol 3): a chip per wave, named by its days ("Every day", "Mon–Fri", "Sat, Sun"), with a calendar icon on the one the light runs today, and **+** to add a wave for other days (it starts as a copy). **Days** opens a sheet with a toggle per weekday, Monday first: turning a day on there takes it from the other wave that had it. The sheet names days no wave covers and has **Remove this wave**, which gives its days to the first wave left. Up to 3 waves.
 
 - **Chart** (`widgets/wave_chart.dart`, `WaveChart`): the curve exactly as the light runs it today, its fill in the curve's colors when colors are on, a color band under it, shaded pulse windows and a live "now" marker. Points that follow the sun wear a gold ring, and dashed gold lines mark today's sunrise and sunset.
   - Pinch to zoom down to a 2-minute window, drag the background to pan, **Zoom in/out** and **Whole day** buttons.
   - Tap a point to select it; drag it to move it in time and brightness. Dragged points snap to 5 min, 1 min, 15 s or 1 s depending on zoom.
   - Double-tap empty space to add a point there.
-- **Ambient preview & header bar:** Full-screen `AmbientBleed` and a live simulated `LightOrb` next to the `HH:MM:SS · %` readout animate with the wave's interpolated color and brightness right now or during **Play** (an inline **Play / Stop** pill beside the **Brightness** and **Color** toggle chips).
-- **Points** (up to 48): a list in time order, **Add point** (middle of the longest gap) and **Add at now**. The selected point's editor has:
+- **Full-screen chart:** the button in the chart's corner turns the phone sideways and fills the screen with the chart, to shape the wave by hand. Drag points, double-tap to add, pinch to zoom. A bar under the chart edits the selected point: previous/next, time (−/+ 1 minute, or tap it for the wheel picker), brightness (−/+ 1 %), color (a sheet with the color choices) and delete. Undo, Redo, **Play day** and **Save** are in the top bar; Back or the close button returns to the page.
+- **Photoperiod:** under the chart, the light a day above 5 % ("7 h 30 min of light"), shown in amber with a warning above 8 hours, the usual limit for planted tanks. The light page's wave summary shows it too.
+- **Header:** a live simulated `LightOrb` and "Now HH:MM · %" (the moment shown during **Play day**), animating with the full-page `AmbientBleed`. Zoom out, zoom in and whole day sit under the chart.
+- **How the wave works** (menu) explains the clock, the pause after a manual change, and days without a wave.
+- **Points** tab (up to 48): **The wave sets: Brightness, Color, Moon** toggles (Moon, firmware 2.2.1: night levels up to 10 % follow the moon's phase; a line shows tonight's moon), **Add at now** and **Add point** (middle of the longest gap), and the points in time order. Tapping one replaces the list with its editor:
   - what the time follows (protocol 3): **Clock**, **Sunrise** or **Sunset**. A sun point is edited at its time today and keeps its offset ("Sunrise + 30 min") on other days.
   - the time as vertical `Hour : Min : Sec` stepper pillars (`▲` above, tabular digits in the middle that open a wheel picker on tap, `▼` below, hold to repeat, plus a vertical `AM / PM` toggle on the 12-hour clock) sized for mobile thumb reach
   - brightness
@@ -66,10 +73,14 @@ Full screen, opened from the light's Light wave section. `wave_screen.dart` hold
   - how the curve goes on to the next point (protocol 3): **Smooth**, **Straight** or **Hold** (stay, then jump)
   - previous/next point and delete
 - **Sunrise and sunset** card (protocol 3): today's sun times from the light, and **Set**/**Change** the light's location: **Use this phone's location** (rough location, asked for once) or latitude and longitude typed in, with today's sun times shown before saving. The location is saved on the light at once, separately from the wave.
-- **Pulses** (up to 4): on/off, a shape (protocol 3: Breathe, Ramp, Candle, Blink, Heartbeat, each with a one-line description), all day or a window to the second (may pass midnight), lowest and highest %, and one cycle in a segmented `Sec · Min · Hour` pill (`0.5–59.5 s`, `1–59 min`, or `1–12 h`).
-- **Templates**: Daylight, Sunrise to sunset, Sleep and wake, Focus hours, Candle evening, Slow breathing, Follow the sun, Wake with the sun, Three steps, Fireplace, Aurora, Ocean and Wind-down beat, plus the user's own (**Save as template** in the menu). Long-press a template to use, rename, copy or delete it; built-in ones can be used or copied. A template replaces the open wave's points and pulses and keeps its days.
+- **Pulses** tab (up to 4): on/off, a shape (protocol 3: Breathe, Ramp, Candle, Blink, Heartbeat, each with a one-line description), all day or a window to the second (may pass midnight), lowest and highest %, and one cycle in a segmented `Sec · Min · Hour` pill (`0.5–59.5 s`, `1–59 min`, or `1–12 h`).
+- **Templates** tab, for aquariums, in a grid by group. Every one has a slow dawn and dusk, and the planted ones keep to 6–8 hours of light:
+  - **Planted tanks:** Low-tech planted (no CO₂, 6 h at 60 %), High-tech CO₂ (8 h at 100 %), Siesta (two 4-hour periods with a 3-hour break), Red plants (pink-white), New tank (5 h at 50 % while cycling)
+  - **Fish tanks:** Community tank (dawn, day, dusk, blue moonlight all night), Shrimp and nano (7 h at 45 %), Blackwater (amber at 45 %), African cichlids (bright cool white), Night viewing (blue evening for nocturnal fish)
+  - **Reef and special:** Reef blue (blue mornings and evenings, white midday, moonlight), Follow the sun (sunrise and sunset points), Afternoon storm (a 45-minute storm with lightning flashes)
+  - **Yours:** templates the user saved (**Save this wave as a template** at the end of the tab, or in the menu). Long-press a template to use, rename, copy or delete it; built-in ones can be used or copied. A template replaces the open wave's points and pulses, keeps its days, and opens the Points tab.
 - **Undo** and **Redo** (top bar): every change, up to 60 steps; a drag or slider move is one step.
-- **Preview on the light** (menu, on by default): selecting, dragging or editing a point shows it on the light for a moment with the `preview` op. **Play** (chart header) runs the whole day on the chart, the simulated `LightOrb`/`AmbientBleed`, and the light in 12 seconds.
+- **Preview on the light** (menu, on by default): selecting, dragging or editing a point shows it on the light for a moment with the `preview` op. **Play day** (chart header) runs the whole day on the chart, the simulated `LightOrb`/`AmbientBleed`, and the light in 12 seconds.
 - **Save to light** writes each changed wave to its characteristic. Leaving with unsaved changes asks first. A light on firmware 2.0 shows an **Update** banner instead (the editor needs protocol 2). A light on firmware 2.1 (protocol 2) gets one wave, every day, without the weekday, sun, style and shape controls, and a banner suggests the update.
 
 ## Groups (`features/groups/`)
@@ -90,6 +101,7 @@ Cross-light overview showing every known light's daily schedule and light wave s
 
 - **Brand header:** `LcLogo` badge with `Light Control · Afterglow`.
 - **Appearance:** Theme selector (**Dark**, **Light**, **System**) and **Time format** (**24-hour**, the default, or **12-hour (AM/PM)**). The time format applies to every time in the app at once: schedules, the wave chart and editor, time pickers (an AM/PM toggle and wheel appear on the 12-hour clock), the Device page clock, sunrise and sunset, routines and template descriptions. It is a display setting only; the lights keep 24-hour time.
+- **Aquarium:** an **Aquarium mode** switch, off by default and saved with the app's other settings, so it survives a restart. On, the app shows the aquarium tools: the **Feed** button on the light page and **Feed all** on a group, the **Algae control** card, the **Moon** toggle in the wave editor, the warning when a wave gives more than 8 hours of light, and the aquarium wave templates (planted tanks, fish tanks, reef and special). Off, it is a plain RGB light control: those are hidden and the editor offers the everyday templates (**Every day** and **Mood**). A feed or algae control that is already running still shows its Stop control, and the Moon toggle still shows for a wave that uses it, so each can be turned off. The lights themselves do not know the mode.
 - **Back up and move:** Export settings, Import settings.
 - **Home-screen widget:** Choose the light or group the widget controls.
 - **Help:** Pairing PIN, forgotten PIN (8 s BOOT button reset), out-of-reach tips.

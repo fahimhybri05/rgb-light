@@ -14,6 +14,9 @@ import '../models/light_config.dart';
 abstract class StoreBackend {
   Future<String?> load();
   Future<void> save(String json);
+
+  /// Keeps a copy of data that could not be read, before it is overwritten.
+  Future<void> keepUnreadable(String raw);
 }
 
 class FileBackend implements StoreBackend {
@@ -32,6 +35,12 @@ class FileBackend implements StoreBackend {
     await tmp.writeAsString(json, flush: true);
     await tmp.rename(f.path); // atomic: never a half-written file
   }
+
+  @override
+  Future<void> keepUnreadable(String raw) async {
+    final f = await _file();
+    await File('${f.path}.bak').writeAsString(raw, flush: true);
+  }
 }
 
 class MemoryBackend implements StoreBackend {
@@ -40,6 +49,9 @@ class MemoryBackend implements StoreBackend {
   Future<String?> load() async => data;
   @override
   Future<void> save(String json) async => data = json;
+  String? unreadable;
+  @override
+  Future<void> keepUnreadable(String raw) async => unreadable = raw;
 }
 
 /// The app's own data: the lights the user added, groups and scenes.
@@ -60,6 +72,14 @@ class AppStore extends ChangeNotifier {
   String themeMode = 'dark';
   String timeFormat = '24h'; // '24h' or '12h' (AM/PM), for every time the app shows
 
+  /// Feeding light: how long and how bright, as last picked.
+  int feedMinutes = 15;
+  int feedBright = 30;
+
+  /// Aquarium mode: shows the feeding light, algae control, moonlight and
+  /// aquarium wave templates. Off, the app is a plain RGB light control.
+  bool aquarium = false;
+
   /// Whether the first-run onboarding has been completed or skipped.
   bool onboardingDone = false;
 
@@ -73,9 +93,17 @@ class AppStore extends ChangeNotifier {
     final s = await backend.load();
     if (s == null) return;
     try {
-      fromJson(jsonDecode(s) as Map<String, dynamic>);
+      final skipped = fromJson(jsonDecode(s) as Map<String, dynamic>);
+      if (skipped > 0) {
+        debugPrint('Store: skipped $skipped unreadable records');
+        await backend.keepUnreadable(s);
+      }
     } catch (e) {
+      // Keep the original: the next save would overwrite it
       debugPrint('Store: unreadable data, starting empty: $e');
+      try {
+        await backend.keepUnreadable(s);
+      } catch (_) {}
     }
     notifyListeners();
   }
@@ -88,21 +116,53 @@ class AppStore extends ChangeNotifier {
         'widgetTarget': ?widgetTarget,
         if (themeMode != 'dark') 'themeMode': themeMode,
         if (timeFormat != '24h') 'timeFormat': timeFormat,
+        'feed': [feedMinutes, feedBright],
+        if (aquarium) 'aquarium': true,
         if (onboardingDone) 'onboardingDone': true,
         if (waveTemplates.isNotEmpty) 'waveTemplates': waveTemplates.map((t) => t.toJson()).toList(),
       };
 
-  void fromJson(Map<String, dynamic> j) {
-    List<Map<String, dynamic>> list(String k) =>
-        (j[k] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-    lights = list('lights').map(KnownLight.fromJson).toList();
-    groups = list('groups').map(LightGroup.fromJson).toList();
-    scenes = list('scenes').map(Scene.fromJson).toList();
-    widgetTarget = j['widgetTarget'] as String?;
-    themeMode = (j['themeMode'] as String?) ?? 'dark';
+  /// Reads everything first and assigns only when done, so a bad file never
+  /// leaves the store half loaded. A record that cannot be read is skipped,
+  /// not allowed to take the others with it. Returns how many were skipped.
+  int fromJson(Map<String, dynamic> j) {
+    var skipped = 0;
+    List<T> list<T>(String k, T Function(Map<String, dynamic>) f) {
+      final out = <T>[];
+      final raw = j[k];
+      if (raw is! List) return out;
+      for (final e in raw) {
+        try {
+          out.add(f(Map<String, dynamic>.from(e as Map)));
+        } catch (err) {
+          skipped++;
+          debugPrint('Store: skipped a $k record: $err');
+        }
+      }
+      return out;
+    }
+
+    final lights = list('lights', KnownLight.fromJson);
+    final groups = list('groups', LightGroup.fromJson);
+    final scenes = list('scenes', Scene.fromJson);
+    final templates = list('waveTemplates', WaveTemplate.fromJson);
+    final target = j['widgetTarget'];
+    final theme = j['themeMode'];
+    this.lights = lights;
+    this.groups = groups;
+    this.scenes = scenes;
+    waveTemplates = templates;
+    widgetTarget = target is String ? target : null;
+    themeMode = const ['dark', 'light', 'system'].contains(theme) ? theme as String : 'dark';
     timeFormat = j['timeFormat'] == '12h' ? '12h' : '24h';
-    onboardingDone = (j['onboardingDone'] as bool?) ?? false;
-    waveTemplates = list('waveTemplates').map(WaveTemplate.fromJson).toList();
+    final feed = j['feed'];
+    if (feed is List && feed.length == 2 && feed[0] is num && feed[1] is num) {
+      feedMinutes = (feed[0] as num).toInt().clamp(1, 60);
+      feedBright = (feed[1] as num).toInt().clamp(0, 100);
+    }
+    onboardingDone = j['onboardingDone'] == true;
+    aquarium = j['aquarium'] == true;
+    return skipped;
   }
 
   void _changed() {
@@ -116,7 +176,8 @@ class AppStore extends ChangeNotifier {
   Future<void> flush() {
     _saveTimer?.cancel();
     final payload = jsonEncode(toJson());
-    _writeChain = _writeChain.then((_) => backend.save(payload));
+    // A failed write must not stop the ones after it
+    _writeChain = _writeChain.catchError((_) {}).then((_) => backend.save(payload));
     return _writeChain;
   }
 
@@ -144,6 +205,14 @@ class AppStore extends ChangeNotifier {
         (l.config != null && jsonEncode(l.config!.toJson()) == jsonEncode(config.toJson()));
     if (n.name == l.name && n.mac == l.mac && n.lastRgb == l.lastRgb && sameConfig) return;
     lights[lights.indexOf(l)] = n;
+    _changed();
+  }
+
+  /// The same light found under a new id (re-added from a scan, or an
+  /// imported entry): drops the old entry and keeps its groups and scenes,
+  /// which go by MAC.
+  void replaceLightId(String oldId) {
+    lights.removeWhere((l) => l.id == oldId);
     _changed();
   }
 
@@ -191,6 +260,18 @@ class AppStore extends ChangeNotifier {
 
   void setWidgetTarget(String? t) {
     widgetTarget = t;
+    _changed();
+  }
+
+  void setFeed(int minutes, int bright) {
+    feedMinutes = minutes.clamp(1, 60);
+    feedBright = bright.clamp(0, 100);
+    _changed();
+  }
+
+  void setAquarium(bool on) {
+    if (aquarium == on) return;
+    aquarium = on;
     _changed();
   }
 
@@ -259,6 +340,9 @@ class AppStore extends ChangeNotifier {
     this.groups = groups;
     this.scenes = scenes;
     if (waveTemplates != null) this.waveTemplates = waveTemplates;
+    // the widget's light or group may be gone with the old data
+    final t = widgetTarget;
+    if (t != null && !groups.any((g) => g.id == t) && !lights.any((l) => l.mac == t)) widgetTarget = null;
     _changed();
   }
 }

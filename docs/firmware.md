@@ -1,6 +1,6 @@
 # Light Control firmware (ESP32-C3, BLE)
 
-Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.2.0, protocol 3.
+Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.2.1, protocol 4.
 
 The firmware drives one RGB LED and is controlled over **Bluetooth Low Energy** by the Light Control app. It replaces the Wi-Fi version ([firmware-wifi.md](firmware-wifi.md), `esp_32.ino`). The light features are the same and the code for them was moved over unchanged: color, brightness, power, per-channel mix, 4 presets, daily schedule, clock, and the light wave (daylight curve and breathing pulse).
 
@@ -47,7 +47,7 @@ The GPIO mapping is the same as in `esp_32.ino`.
 | Green | GPIO3 |
 | Blue | GPIO4 |
 | LED type | Common anode (`COMMON_ANODE true`) |
-| PWM | 5 kHz, 12-bit (duty 0–4095) |
+| PWM | 4 kHz, 13-bit (duty 0–8191). 5 kHz cannot reach 13 bits on the C3. |
 | BOOT button | GPIO9: factory reset (read only, internal pull-up) |
 | Onboard LED | GPIO8: blinks during a factory reset |
 
@@ -83,7 +83,7 @@ arduino-cli upload -p /dev/ttyACM0 \
 
 On this machine, `arduino-cli` is at `~/development/arduino/arduino-cli`.
 
-**Size** (core 4.0.0): 718 KB of 1.9 MB flash, and 26 KB of RAM used by globals.
+**Size** (core 4.0.0): 753 KB of 1.9 MB flash (38 %), and 32 KB of RAM used by globals.
 
 **Build outputs** in `firmware/build/`:
 - `light_control.ino.bin` is the image for **OTA updates**. The app bundles a copy at `app/light_control/assets/firmware/light_control.bin`.
@@ -95,7 +95,7 @@ On this machine, `arduino-cli` is at `~/development/arduino/arduino-cli`.
 
 1. Flash the board and power it. The serial log shows:
    ```
-   Light Control 2.0.0, ESP32-C3, build ..., reset: Power On
+   Light Control 2.2.1, ESP32-C3, build ..., reset: Power On
    BLE "Light-1A2B" advertising, MAC a0:b1:c2:d3:1a:2b, passkey 123456
    ```
 2. In the app, tap **Add a light**, pick `Light-1A2B` and enter PIN **123456**.
@@ -124,7 +124,7 @@ A board that ran the Wi-Fi firmware keeps its color, presets, schedule and light
 4. Loads the state, then the time zone and location (`clockBegin()`), then the waves.
 5. Starts BLE.
 6. Restores the saved color.
-7. Marks the running firmware as valid for OTA rollback.
+7. (Then, in `loop()`: once the board has run for 15 s with BLE up, `otaMarkValid()` confirms a new OTA image, so the bootloader keeps it.)
 
 `loop()` runs, every 1 ms:
 - `bleTick()`: runs queued commands and sends notifications
@@ -179,13 +179,19 @@ Clock (rewritten in 2.2):
 - **`clockBegin()`** loads the time zone and location. The ESP32 keeps its system clock across a software restart (OTA, crash), so when the clock still reads a date after 2023 the light carries on with it; after a power cut it waits for a phone.
 - `clockNowMs()`, `clockWeekday()`, `clockDate()`.
 
-Moved unchanged from `esp_32.ino`:
-- `checkSchedule()`:
+- `checkSchedule()` (from `esp_32.ino`, changed in 2.2):
   - acts only on the exact minute
-  - at midnight, ends a manual wave pause
+  - when the day changes, ends a manual wave pause (also in zones whose clocks skip 00:00)
   - preset times fire before the daily on/off
   - an off time wins over a preset on the same minute
-- `resetReason()`
+  - daylight saving: each event remembers the day and minute it last ran, so the hour repeated when clocks go back does not fire it twice; events in the hour skipped when clocks go forward still run
+- `clockTick()` re-anchors the time-of-day clock (used before the light knows the date) from `loop()`. `clockNowMs()` only reads, under a lock, so the BLE task can call it while building `info`.
+- `resetReason()`, moved unchanged from `esp_32.ino`.
+
+Aquarium features (2.2.1):
+- **Feeding light** (`startFeed()`, `stopFeed()`, `feedTick()` in `light.cpp`): for 1–60 minutes the LEDs show a set brightness in the color in force, also when the light is off, then the normal light again. A `set` or `preset` ends it. State carries the seconds left (`fd`), notified each minute.
+- **Moon** (`moonLight()`): the moon's lit fraction from the mean month since the new moon of 2000-01-06 18:14 UTC, good to about a day. A wave with the moon flag scales levels up to 10 % by it (dark at new moon) and blends back to the plain curve by 20 %, so dawn and dusk stay smooth.
+- **Algae control** (`setDim()`, `dimActive()`): all light, wave and manual, a percentage lower until a UTC time, saved in NVS key `dim`. It ends by itself once the clock passes that time; without a date it stays on. `waveBright()` applies it to `waveBrightRaw()`.
 
 Sun (2.2):
 - **`setLocation()` / `clearLocation()`**: latitude and longitude, saved under `loc`.
@@ -248,7 +254,8 @@ The `num()` helper is the old `argOr()`: it clamps to a range, or returns the de
   - Advertising restarts after each connect while a slot is free (3 connections max) and after each disconnect.
 - **Pairing:**
   - `onAuthenticationComplete()` drops a link that is not encrypted and authenticated.
-  - `blePinChanged()`, after a `pin` op, deletes every other bond and disconnects the other phones.
+  - Lockout: each failed passkey pairing can tell an attacker in range one bit of a fixed passkey. After 3 failures in a row, pairing uses a random passkey for 1 minute, so nothing succeeds and nothing is learned. Each new lockout doubles, up to 1 hour; a successful pairing resets it. Phones already paired reconnect with their keys and are not affected.
+  - `blePinChanged()`, after a `pin` op, deletes every other bond and disconnects the other phones. The caller's address is taken when its command arrives, so its bond is kept even if it has disconnected since.
 
 ### `ota.h/.cpp` — firmware update
 
@@ -267,7 +274,7 @@ The image is written to the inactive OTA slot as it arrives, inside the BLE writ
   - calls `Update.end(true)` to switch the boot slot
   - answers `ok` and restarts after 500 ms
 - **Errors:** any error, or a disconnect, aborts the update, and the running firmware stays.
-- **Rollback:** `otaMarkValid()` calls `esp_ota_mark_app_valid_cancel_rollback()` after a good boot. This only matters when the bootloader has rollback enabled; otherwise it is harmless.
+- **Rollback:** the bootloader has rollback on. `verifyRollbackLater()` returns true, so the Arduino core leaves a new image "pending" instead of accepting it before `setup()`. `otaMarkValid()` confirms it after 15 s of running with BLE up. An image that crashes or restarts before then (a boot loop) is replaced by the previous one at the next boot. A power cut within those 15 s also rolls back; update again. Images flashed over USB are not affected.
 
 ## Saved data
 

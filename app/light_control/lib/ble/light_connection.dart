@@ -35,6 +35,8 @@ class LightConnection extends ChangeNotifier {
   StreamSubscription<Uint8List>? _stateSub;
   StreamSubscription<bool>? _connSub;
   Timer? _clockTimer;
+  Timer? _dayTimer;
+  Future<void>? _connecting;
   int mtu = 23;
   bool _disposed = false;
 
@@ -50,6 +52,9 @@ class LightConnection extends ChangeNotifier {
   /// and time zone (protocol 3).
   bool get supportsWeek => (info?.proto ?? 0) >= kWeekProto;
 
+  /// The firmware has feeding light (protocol 4).
+  bool get supportsFeed => (info?.proto ?? 0) >= kFeedProto;
+
   /// Today's sunrise and sunset as the light works them out.
   SunTimes get sun => info?.sun ?? SunTimes.fallback;
 
@@ -57,16 +62,32 @@ class LightConnection extends ChangeNotifier {
   int _waveRev = -1;
   bool _waveReading = false;
 
-  /// Connect, pair, subscribe, read everything, set the clock.
-  Future<void> connect() async {
-    if (status == LinkStatus.connecting || status == LinkStatus.pairing || isOnline) return;
+  /// Own wave writes under way, and a change seen meanwhile: the waves are
+  /// read again once the writes are done, never between them.
+  int _ownWaveWrites = 0;
+  bool _waveStale = false;
+
+  /// Connect, pair, subscribe, read everything, set the clock. A second call
+  /// while connecting waits for the same attempt.
+  Future<void> connect() {
+    if (isOnline) return Future.value();
+    return _connecting ??= _connect().whenComplete(() => _connecting = null);
+  }
+
+  void _alive() {
+    if (_disposed) throw StateError('closed');
+  }
+
+  Future<void> _connect() async {
     _set(LinkStatus.connecting);
     problem = null;
     try {
       await link.connect();
+      _alive();
       mtu = await link.requestMtu(517);
       _set(LinkStatus.pairing);
       await link.pair();
+      _alive();
       _connSub?.cancel();
       _connSub = link.connected.listen((up) {
         if (!up) _dropped();
@@ -77,8 +98,10 @@ class LightConnection extends ChangeNotifier {
       await refresh();
       await syncClock();
       if (supportsWeek) await readInfo(); // the date is known now: today's sun times
+      _alive();
       _clockTimer?.cancel();
-      _clockTimer = Timer.periodic(const Duration(hours: 6), (_) => syncClock());
+      _clockTimer = Timer.periodic(const Duration(hours: 6), (_) => _resync());
+      _armDayTimer();
       _set(LinkStatus.online);
     } catch (e) {
       problem = _describe(e);
@@ -153,11 +176,36 @@ class LightConnection extends ChangeNotifier {
   Future<void> writeWave(WaveProgram w, {int slot = 0}) async {
     if (!supportsWave) throw StateError('Update the light\'s firmware to use this wave.');
     if (!supportsWeek && slot != 0) throw StateError('Update the light\'s firmware to use weekday waves.');
+    if (!supportsFeed) w = w.copyWith(moonOn: false); // firmware 2.2.0 refuses the moon flag
     final bytes = supportsWeek ? w.encode() : w.encode(format: 1, sun: sun);
-    await _enqueue('wave$slot', LcUuids.waves[slot], bytes);
-    final cur = config ?? LightConfig(name: '');
-    config = cur.copyWith(waves: cur.waves.withSlot(slot, w));
-    _notify();
+    _ownWaveWrites++;
+    try {
+      await _enqueue('wave$slot', LcUuids.waves[slot], bytes);
+      final cur = config ?? LightConfig(name: '');
+      config = cur.copyWith(waves: cur.waves.withSlot(slot, w));
+      _waveStale = true; // read back once all writes are done: what the light keeps
+      _notify();
+    } finally {
+      _ownWaveWrites--;
+      if (_ownWaveWrites == 0) Future.microtask(_rereadIfStale);
+    }
+  }
+
+  void _rereadIfStale() {
+    if (_waveStale && _ownWaveWrites == 0 && !_disposed && isOnline) _rereadWave();
+  }
+
+  void _rereadWave() {
+    if (_waveReading || _ownWaveWrites > 0) {
+      _waveStale = true;
+      return;
+    }
+    _waveStale = false;
+    _waveReading = true;
+    readWave().catchError((_) => null).whenComplete(() {
+      _waveReading = false;
+      _rereadIfStale(); // changed again while reading
+    });
   }
 
   /// Save all wave slots (only slot 0 on a protocol 2 light).
@@ -190,6 +238,28 @@ class LightConnection extends ChangeNotifier {
     return info;
   }
 
+  /// Clock again, and today's sun and date. Errors only logged: a timer runs it.
+  void _resync() {
+    if (!isOnline) return;
+    syncClock()
+        .then((_) => supportsWeek ? readInfo() : null)
+        .catchError((Object e) {
+          debugPrint('Clock sync failed: $e');
+          return null;
+        });
+  }
+
+  /// Just after local midnight: the new day's sun times, date and weekday.
+  void _armDayTimer() {
+    _dayTimer?.cancel();
+    final now = DateTime.now();
+    final next = DateTime(now.year, now.month, now.day + 1, 0, 0, 30);
+    _dayTimer = Timer(next.difference(now), () {
+      _resync();
+      if (isOnline) _armDayTimer();
+    });
+  }
+
   /// Send the phone's time, with the date and time zone rule (older firmware
   /// reads only the time of day).
   Future<void> syncClock() {
@@ -205,10 +275,7 @@ class LightConnection extends ChangeNotifier {
     if (v is LightState) {
       state = v;
       // another phone (or a factory reset) changed the wave: read it again
-      if (supportsWave && v.waveRev >= 0 && _waveRev >= 0 && v.waveRev != _waveRev && !_waveReading) {
-        _waveReading = true;
-        readWave().catchError((_) => null).whenComplete(() => _waveReading = false);
-      }
+      if (supportsWave && v.waveRev >= 0 && _waveRev >= 0 && v.waveRev != _waveRev) _rereadWave();
       _notify();
     } else if (v is DeviceError) {
       _errors.add(v.message);
@@ -280,6 +347,7 @@ class LightConnection extends ChangeNotifier {
 
   Future<void> _teardown() async {
     _clockTimer?.cancel();
+    _dayTimer?.cancel();
     await _stateSub?.cancel();
     await _connSub?.cancel();
     _stateSub = null;

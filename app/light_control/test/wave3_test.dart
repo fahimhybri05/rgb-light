@@ -292,4 +292,18 @@ void main() {
     }
     expect(kWaveTemplates.length, greaterThanOrEqualTo(13));
   });
+
+  test('aquarium templates: every one has a group, planted days stay within 8 hours of light', () {
+    for (final t in kWaveTemplates) {
+      expect(kTemplateGroups, contains(t.group), reason: t.name);
+    }
+    for (final t in kWaveTemplates.where((t) => t.group == 'Planted tanks')) {
+      // seconds of real light (over 30 %), sampled each minute
+      var lit = 0;
+      for (var s = 0; s < 86400; s += 60) {
+        if (waveBrightAt(t.wave, s * 1000, 100) > 30) lit += 60;
+      }
+      expect(lit, lessThanOrEqualTo(9 * 3600), reason: t.name); // 8 h, plus what the ramps add
+    }
+  });
 }

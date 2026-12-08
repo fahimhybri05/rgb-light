@@ -14,6 +14,8 @@ char deviceName[LC_NAME_MAX + 1] = "";
 uint32_t passkey = DEFAULT_PASSKEY;
 
 static uint32_t identifyStart = 0, identifyLen = 0;
+static uint32_t feedStart = 0, feedLen = 0;
+static uint8_t  feedBr = 0;
 static uint32_t previewStart = 0, previewLen = 0;
 static uint8_t previewBr = 0, previewR = 0, previewG = 0, previewB = 0;
 
@@ -21,7 +23,9 @@ static uint8_t previewBr = 0, previewR = 0, previewG = 0, previewB = 0;
 void setupLeds() {
   const uint8_t pins[3] = {PIN_R, PIN_G, PIN_B};
   for (uint8_t i = 0; i < 3; i++) {
-    ledcAttach(pins[i], PWM_FREQ, PWM_BITS);
+    if (!ledcAttach(pins[i], PWM_FREQ, PWM_BITS)) {
+      Serial.printf("LED: PWM on GPIO%u failed (%lu Hz, %u bits)\n", pins[i], (unsigned long)PWM_FREQ, PWM_BITS);
+    }
 #if COMMON_ANODE
     ledcOutputInvert(pins[i], true);       // duty 0 = pin HIGH = LED off
 #endif
@@ -57,6 +61,9 @@ void applyLeds() {
   if (previewActive()) {                   // wave editor preview overrides the light
     r = previewR; g = previewG; b = previewB;
     k = previewBr * 10;
+  } else if (feedActive()) {               // feeding: a set brightness, the color in force now
+    currentColor(r, g, b);
+    k = feedBr * 10;
   } else {
     currentColor(r, g, b);
     k = st.on ? waveBright() : 0;
@@ -89,6 +96,46 @@ void previewTick() {
   if (previewLen && !previewActive()) {
     previewLen = 0;
     applyLeds();
+  }
+}
+
+// ---------- Feeding ----------
+// For a while, the light shows a set brightness in its current color (also when
+// it is switched off), then goes back to normal. Nothing is saved and the wave
+// is not paused.
+void startFeed(uint8_t br, uint32_t ms) {
+  feedBr = br;
+  feedStart = millis();
+  feedLen = ms;
+  applyLeds();
+  bleStateChanged();
+  if (ms) Serial.printf("Feeding: %u%% for %lu min\n", br, (unsigned long)(ms / 60000));
+}
+
+void stopFeed() {
+  if (!feedLen) return;
+  feedLen = 0;
+  applyLeds();
+  bleStateChanged();
+  Serial.println("Feeding: ended");
+}
+
+bool feedActive() {
+  return feedLen && millis() - feedStart < feedLen;
+}
+
+uint32_t feedLeftS() {
+  return feedActive() ? (feedLen - (millis() - feedStart) + 999) / 1000 : 0;
+}
+
+void feedTick() {
+  static uint32_t lastMin = 0;
+  if (feedLen && !feedActive()) stopFeed();
+  if (!feedActive()) return;
+  uint32_t m = (feedLeftS() + 59) / 60;   // phones show whole minutes left
+  if (m != lastMin) {
+    lastMin = m;
+    bleStateChanged();
   }
 }
 
@@ -157,12 +204,15 @@ void markDirty() {
 }
 
 // Save 1 s after the last change, so dragging a slider doesn't wear out flash
+void saveNow() {
+  if (!dirty) return;
+  prefs.putBytes("st", &st, sizeof(State));
+  dirty = false;
+  Serial.println("Saved");
+}
+
 void saveIfNeeded() {
-  if (dirty && millis() - lastChange > 1000) {
-    prefs.putBytes("st", &st, sizeof(State));
-    dirty = false;
-    Serial.println("Saved");
-  }
+  if (dirty && millis() - lastChange > 1000) saveNow();
 }
 
 // ---------- Name and passkey ----------

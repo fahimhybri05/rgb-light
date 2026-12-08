@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "light.h"
 #include <NimBLEDevice.h>
 #include <ArduinoJson.h>
 #include <Update.h>
@@ -23,13 +24,21 @@ static void send(const char* json, uint16_t conn) {
   ctrl->notify((const uint8_t*)json, strlen(json), conn);
 }
 
-static void fail(const char* msg, uint16_t conn) {
-  if (running) Update.abort();
-  running = false;
+// Answers an error without touching an update that is running
+static void reject(const char* msg, uint16_t conn) {
   char buf[64];
   snprintf(buf, sizeof(buf), "{\"ota\":\"error\",\"msg\":\"%s\"}", msg);
   send(buf, conn);
   Serial.printf("OTA error: %s\n", msg);
+}
+
+// Ends the running update. The phone sending it is told, whoever caused it.
+static void fail(const char* msg, uint16_t conn) {
+  bool was = running;
+  if (running) Update.abort();
+  running = false;
+  reject(msg, conn);
+  if (was && otaConn != conn) reject(msg, otaConn);
 }
 
 void otaBegin(NimBLECharacteristic* c) { ctrl = c; }
@@ -41,7 +50,7 @@ void otaControl(const uint8_t* data, size_t len, uint16_t conn, uint16_t mtu) {
 
   if (!strcmp(op, "begin")) {
     if (running) {
-      fail("busy", conn);
+      reject("busy", conn);   // another update is under way: leave it running
       return;
     }
     uint32_t size = d["size"] | 0;
@@ -128,11 +137,25 @@ void otaDisconnected(uint16_t conn) {
 }
 
 void otaTick() {
-  if (restartAt && (int32_t)(millis() - restartAt) >= 0) ESP.restart();
+  if (restartAt && (int32_t)(millis() - restartAt) >= 0) {
+    saveNow();               // a change made in the last second would be lost
+    ESP.restart();
+  }
 }
 
-// With rollback enabled in the bootloader, a new image that never gets here is
-// replaced by the previous one at the next boot. Harmless when rollback is off.
+// The Arduino core marks a new image valid before setup() unless this says
+// we check it ourselves. We do: see otaMarkValid().
+extern "C" bool verifyRollbackLater() { return true; }
+
+// A new image starts as "pending". If it restarts before this is called (a crash
+// in setup, a boot loop), the bootloader goes back to the previous image. Called
+// once the light has run for a while with BLE up. Harmless for an image that is
+// already valid, or flashed over USB.
 void otaMarkValid() {
-  esp_ota_mark_app_valid_cancel_rollback();
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  esp_ota_img_states_t state;
+  if (esp_ota_get_state_partition(run, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
+    esp_ota_mark_app_valid_cancel_rollback();
+    Serial.println("OTA: new firmware confirmed");
+  }
 }

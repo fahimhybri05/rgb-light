@@ -14,6 +14,7 @@ static NimBLECharacteristic *chState, *chCommand, *chConfig, *chInfo, *chOtaCtrl
 // state is only ever changed from one task.
 struct Cmd {
   uint16_t conn;
+  ble_addr_t who;                      // the caller's identity address, taken while it is connected
   uint8_t  kind;                       // CMD_JSON, or CMD_WAVE0 + wave slot
   uint16_t len;
   char data[512];
@@ -66,6 +67,15 @@ static void advertiseIfFree() {
 }
 
 // ---------- Callbacks ----------
+// Pairing lockout (host task only)
+const uint8_t  PAIR_MAX_FAILS   = 3;
+const uint32_t PAIR_LOCK_MS     = 60000;
+const uint32_t PAIR_LOCK_MAX_MS = 3600000;
+static uint8_t  pairFails     = 0;
+static bool     pairLocked    = false;
+static uint32_t pairLockUntil = 0;
+static uint32_t pairLockMs    = PAIR_LOCK_MS;
+
 class ServerCB : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer* s, NimBLEConnInfo& ci) override {
     Serial.printf("[%lus] connected %s\n", millis() / 1000, ci.getAddress().toString().c_str());
@@ -77,15 +87,34 @@ class ServerCB : public NimBLEServerCallbacks {
     otaDisconnected(ci.getConnHandle());
     advertiseIfFree();
   }
+  // Each failed passkey pairing tells an attacker in range one bit of a fixed
+  // passkey. After PAIR_MAX_FAILS failures in a row, pairing uses a random
+  // passkey for a while (nothing can be learned, nothing succeeds); the lockout
+  // doubles each time, up to an hour. Phones already paired reconnect with
+  // their keys and are not affected.
   uint32_t onPassKeyDisplay() override {
+    if (pairLocked && (int32_t)(millis() - pairLockUntil) < 0) {
+      Serial.println("Pairing locked after failed attempts: try again later");
+      return esp_random() % 1000000;
+    }
+    pairLocked = false;
     return passkey;
   }
   void onAuthenticationComplete(NimBLEConnInfo& ci) override {
     if (!ci.isEncrypted() || !ci.isAuthenticated()) {
       Serial.printf("Pairing failed with %s\n", ci.getAddress().toString().c_str());
+      if (++pairFails >= PAIR_MAX_FAILS) {
+        pairFails = 0;
+        pairLocked = true;
+        pairLockUntil = millis() + pairLockMs;
+        Serial.printf("Pairing locked for %lu s\n", (unsigned long)(pairLockMs / 1000));
+        pairLockMs = min(pairLockMs * 2, PAIR_LOCK_MAX_MS);
+      }
       server->disconnect(ci.getConnHandle());
       return;
     }
+    pairFails = 0;
+    pairLockMs = PAIR_LOCK_MS;
     Serial.printf("Paired with %s\n", ci.getAddress().toString().c_str());
   }
 };
@@ -99,6 +128,7 @@ class CommandCB : public NimBLECharacteristicCallbacks {
     NimBLEAttValue v = c->getValue();
     static Cmd cmd;                    // host task only: one at a time
     cmd.conn = ci.getConnHandle();
+    cmd.who  = *ci.getIdAddress().getBase();
     cmd.kind = kind;
     cmd.len  = min((size_t)v.length(), sizeof(cmd.data));
     memcpy(cmd.data, v.data(), cmd.len);
@@ -112,7 +142,7 @@ class CommandCB : public NimBLECharacteristicCallbacks {
 // info is built when read: uptime and heap change all the time
 class InfoCB : public NimBLECharacteristicCallbacks {
   void onRead(NimBLECharacteristic* c, NimBLEConnInfo& ci) override {
-    char buf[512];
+    static char buf[512];              // host task only; off its small stack
     size_t n = buildInfo(buf, sizeof(buf));
     c->setValue((const uint8_t*)buf, n);
   }
@@ -181,10 +211,13 @@ void bleBegin() {
 }
 
 // A new passkey: every other phone must pair again with it
+static ble_addr_t cmdWho;              // caller of the command being run
+
 void blePinChanged(uint16_t keepConn) {
   NimBLEDevice::setSecurityPasskey(passkey);
-  NimBLEConnInfo keep = server->getPeerInfoByHandle(keepConn);
-  NimBLEAddress keepAddr = keep.getIdAddress();
+  // Taken when the command arrived: the caller may have left since, and its
+  // bond must survive either way
+  NimBLEAddress keepAddr(cmdWho);
   for (int i = NimBLEDevice::getNumBonds() - 1; i >= 0; i--) {
     NimBLEAddress a = NimBLEDevice::getBondedAddress(i);
     if (!(a == keepAddr)) NimBLEDevice::deleteBond(a);
@@ -196,8 +229,16 @@ void blePinChanged(uint16_t keepConn) {
 
 // ---------- Loop ----------
 static void notifyError(const char* err, const char* op, uint16_t conn) {
+  // The op comes from the phone: keep only plain characters, so the reply is valid JSON
+  char safe[17];
+  size_t k = 0;
+  for (const char* p = op ? op : ""; *p && k < sizeof(safe) - 1; p++) {
+    if (isalnum((unsigned char)*p) || *p == '_') safe[k++] = *p;
+  }
+  safe[k] = 0;
+  op = safe;
   char buf[96];
-  int n = snprintf(buf, sizeof(buf), "{\"err\":\"%s\",\"op\":\"%.32s\"}", err, op ? op : "");
+  int n = snprintf(buf, sizeof(buf), "{\"err\":\"%s\",\"op\":\"%s\"}", err, op);
   chState->notify((const uint8_t*)buf, n, conn);
   Serial.printf("Command error: %s (%s)\n", err, op ? op : "");
 }
@@ -207,7 +248,10 @@ static void runQueued() {
   while (xQueueReceive(cmdQueue, &cmd, 0) == pdTRUE) {
     if (cmd.kind >= CMD_WAVE0) {
       const char* err = applyWaveBinary(cmd.kind - CMD_WAVE0, (const uint8_t*)cmd.data, cmd.len);
-      if (err) notifyError(err, "wave", cmd.conn);
+      if (err) {
+        notifyError(err, "wave", cmd.conn);
+        bleStateChanged();             // the rejected bytes are in the characteristic: put the wave back
+      }
       continue;
     }
     JsonDocument doc;
@@ -216,6 +260,7 @@ static void runQueued() {
       continue;
     }
     JsonObjectConst o = doc.as<JsonObjectConst>();
+    cmdWho = cmd.who;
     const char* err = runCommand(o, cmd.conn);
     if (err) notifyError(err, o["op"] | "", cmd.conn);
   }

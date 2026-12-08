@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../app_scope.dart';
 import '../../ble/light_connection.dart';
 import '../../ble/protocol.dart';
 import '../../core/wave_curve.dart';
 import '../../models/wave_program.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import '../../widgets/common.dart';
 import '../../widgets/glass_card.dart';
 import '../../widgets/wave_chart.dart';
 import '../wave/wave_screen.dart';
@@ -61,6 +63,7 @@ class _WaveTabState extends State<WaveTab> {
             ? (several ? 'no wave. The light keeps the brightness you set.' : 'The wave is off. The light keeps the brightness you set.')
             : [
                 if (w.curveOn) 'Brightness follows ${w.points.length} points',
+                if (lightSeconds(w, widget.conn.sun) case final lit?) '${lightText(lit)} of light a day',
                 if (w.colorOn) 'colors fade between them',
                 if (w.usesSun) 'some follow the sun',
                 if (pulses > 0) '$pulses ${pulses == 1 ? 'pulse' : 'pulses'}',
@@ -113,6 +116,11 @@ class _WaveTabState extends State<WaveTab> {
           icon: const Icon(Icons.open_in_full_rounded, size: 18),
           label: const Text('Open wave editor'),
         ),
+        // Algae control is for aquariums; a running one still shows, to stop it.
+        if (c.supportsFeed && (AppScope.of(context).store.aquarium || c.config?.dimUntil != null)) ...[
+          const SizedBox(height: Lc.s4),
+          _AlgaeCard(conn: c),
+        ],
         const SizedBox(height: Lc.s3),
         if (c.info != null && !c.supportsWave)
           Text(
@@ -129,6 +137,94 @@ class _WaveTabState extends State<WaveTab> {
             style: LcText.small.copyWith(color: p.textSecondary),
           ),
       ],
+    );
+  }
+}
+
+/// Algae control: all light lower by a percentage for some days, then back to
+/// normal by itself (protocol 4).
+class _AlgaeCard extends StatelessWidget {
+  final LightConnection conn;
+  const _AlgaeCard({required this.conn});
+
+  Future<void> _start(BuildContext context) async {
+    var pct = 20, days = 7;
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(builder: (c, set) {
+        final p = Lc.of(c);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s4),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Algae control', style: LcText.heading.copyWith(color: p.textPrimary)),
+              const SizedBox(height: Lc.s1),
+              Text('Less light starves algae. All light, wave and manual, goes down by this much, then back to normal by itself.',
+                  style: LcText.small.copyWith(color: p.textSecondary)),
+              const SizedBox(height: Lc.s4),
+              Text('Lower by', style: LcText.small.copyWith(color: p.textSecondary)),
+              const SizedBox(height: Lc.s2),
+              Wrap(spacing: Lc.s2, children: [
+                for (final v in const [10, 20, 30, 50])
+                  ChoiceChip(label: Text('$v %'), selected: pct == v, onSelected: (_) => set(() => pct = v)),
+              ]),
+              const SizedBox(height: Lc.s4),
+              Text('For', style: LcText.small.copyWith(color: p.textSecondary)),
+              const SizedBox(height: Lc.s2),
+              Wrap(spacing: Lc.s2, children: [
+                for (final v in const [3, 7, 10, 14, 21])
+                  ChoiceChip(label: Text('$v days'), selected: days == v, onSelected: (_) => set(() => days = v)),
+              ]),
+              const SizedBox(height: Lc.s4),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: Text('Lower light $pct % for $days days')),
+            ]),
+          ),
+        );
+      }),
+    );
+    if (ok != true) return;
+    try {
+      await conn.send(Protocol.dim(pct, days));
+      await conn.reloadConfig();
+    } catch (_) {
+      if (context.mounted) toast(context, 'The light did not take it. Check the connection and try again.');
+    }
+  }
+
+  Future<void> _stop(BuildContext context) async {
+    try {
+      await conn.send(Protocol.dimStop());
+      await conn.reloadConfig();
+    } catch (_) {
+      if (context.mounted) toast(context, 'The light did not answer. Try again.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Lc.of(context);
+    final until = conn.config?.dimUntil;
+    final on = until != null && until.isAfter(DateTime.now());
+    final pct = conn.config?.dim?.$1 ?? 0;
+    final days = on ? (until.difference(DateTime.now()).inHours / 24).ceil() : 0;
+    return GlassCard(
+      child: Row(children: [
+        const Icon(Icons.eco_outlined),
+        const SizedBox(width: Lc.s3),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Algae control', style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
+            Text(
+              on ? 'All light $pct % lower, $days ${days == 1 ? 'day' : 'days'} left' : 'Lower all light for a few days to hold back algae',
+              style: LcText.small.copyWith(color: p.textSecondary),
+            ),
+          ]),
+        ),
+        on
+            ? TextButton(onPressed: () => _stop(context), child: const Text('Stop'))
+            : TextButton(onPressed: conn.isOnline ? () => _start(context) : null, child: const Text('Start')),
+      ]),
     );
   }
 }

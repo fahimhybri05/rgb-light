@@ -44,6 +44,7 @@ struct WavePulse {
 struct Wave {
   uint8_t   curveEn;   // follow the curve's brightness
   uint8_t   colorEn;   // follow the curve's colors too
+  uint8_t   moonEn;    // night levels follow the moon's phase (protocol 4)
   uint8_t   days;      // bit 0 Sunday ... bit 6 Saturday; 0 = slot unused
   uint8_t   n;         // points
   uint8_t   np;        // pulses; the first enabled one whose window holds now wins
@@ -61,6 +62,7 @@ extern float locLat, locLon;
 
 // Clock. Set from the phone; survives a restart, lost on power loss.
 void clockBegin();                               // after prefs: load the time zone
+void clockTick();                               // re-anchor the time-of-day clock (loop only)
 uint32_t clockNowMs();                           // local ms after midnight
 void setClock(uint32_t secOfDay);                // time of day only (protocol 1/2 apps)
 void setClockUtc(uint32_t utc, const char* tz);  // date and time zone (POSIX TZ rule)
@@ -82,7 +84,19 @@ void waveResolve();                              // re-pick today's wave and pla
 int  waveSlotToday();                            // slot in force today, -1 none
 bool waveOn();
 bool waveActive();
-uint16_t waveBright();     // per mille, wave included
+uint16_t waveBright();     // per mille, wave, moon and algae control included
+uint16_t waveBrightRaw();  // the same before algae control
+
+// Moon: today's lit fraction, 0 at new moon, 1 at full (1 without a date)
+float moonLight();
+
+// Algae control: all light lower by dimPct % until dimEnd (UTC seconds)
+const uint8_t DIM_MAX_PCT = 90;
+struct DimSave { uint8_t pct; uint32_t end; };
+extern uint8_t  dimPct;
+extern uint32_t dimEnd;
+void setDim(uint8_t pct, uint32_t days);   // 0 turns it off
+bool dimActive();
 bool waveColor(uint8_t& r, uint8_t& g, uint8_t& b);   // true: the curve sets the color now
 void waveTick();
 void checkSchedule();

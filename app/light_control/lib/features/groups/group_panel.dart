@@ -2,7 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_scope.dart';
 import '../../ble/protocol.dart';
-import '../../core/wave_templates.dart';
+import '../../core/home_templates.dart';
+import '../light/feed_sheet.dart';
 import '../../models/home_models.dart';
 import '../../models/wave_program.dart';
 import '../../theme/app_theme.dart';
@@ -48,7 +49,7 @@ class _GroupPanelState extends State<GroupPanel> {
       for (final m in members)
         if (scope.lights.byMac(m) case final c? when c.isOnline && c.supportsWave && c.config != null) c,
     ];
-    final templates = [...kWaveTemplates, ...scope.store.waveTemplates];
+    final templates = [...templatesFor(scope.store.aquarium).$2, ...scope.store.waveTemplates];
     final pick = await showModalBottomSheet<(WaveWeek, (double, double)?, String)>(
       context: context,
       showDragHandle: true,
@@ -189,6 +190,17 @@ class _GroupPanelState extends State<GroupPanel> {
             const SizedBox(width: Lc.s3),
             OutlinedButton(onPressed: () => _all((_) => Protocol.waveResume()), child: const Text('Resume')),
           ]),
+          if (AppScope.of(context).store.aquarium) ...[
+          const SizedBox(height: Lc.s2),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final v = await pickFeed(context, title: 'Feeding light on all');
+              if (v != null) _all((_) => Protocol.feed(v.$1, v.$2));
+            },
+            icon: const Icon(Icons.set_meal_rounded, size: 18),
+            label: const Text('Feed all'),
+          ),
+          ],
           if (_missed.isNotEmpty) ...[
             const SizedBox(height: Lc.s3),
             Text('Not reached: ${_missed.join(', ')}', style: LcText.small.copyWith(color: p.danger)),

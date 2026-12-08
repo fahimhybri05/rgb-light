@@ -24,7 +24,7 @@ void main() {
     expect(hhmmss(13 * 3600 + 7), '1:00:07 PM');
     expect(hhmmss(9 * 3600 + 1800, short: true), '9:30 AM');
     expect(hhmmss(9 * 3600, short: true, compact: true), '9 AM');
-    expect(kWaveTemplates.firstWhere((t) => t.id == 'fireplace').detailText, 'Flickering warm light from 6:00 PM to midnight');
+    expect(kWaveTemplates.firstWhere((t) => t.id == 'aq-low-tech').detailText, 'No CO₂: 6 hours at 60 %, 11:30 AM to 5:00 PM');
   });
 
   test('the setting is saved with the app data', () {

@@ -71,8 +71,10 @@ void setup() {
   loadWave();
   bleBegin();
   applyLeds();              // restore saved color
-  otaMarkValid();           // got this far: the running image is good
 }
+
+// A new image is kept once it has run this long with BLE up (see otaMarkValid)
+const uint32_t OTA_CONFIRM_MS = 15000;
 
 void loop() {
   bleTick();
@@ -80,8 +82,14 @@ void loop() {
   waveTick();
   identifyTick();
   previewTick();
+  feedTick();
   saveIfNeeded();
   factoryButtonTick();
   otaTick();
+  static bool confirmed = false;
+  if (!confirmed && millis() > OTA_CONFIRM_MS) {
+    otaMarkValid();
+    confirmed = true;
+  }
   delay(1);                 // let the idle task run (keeps the watchdog fed)
 }

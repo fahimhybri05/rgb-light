@@ -18,10 +18,26 @@ class OtaService {
   final LightConnection conn;
   OtaService(this.conn);
 
-  static const window = 16384; // bytes the app may send past the last ack
+  // Bytes the app may have unacknowledged before it waits, plus the packet in
+  // flight. The light acks every 16384 bytes, so the window can't be smaller,
+  // or the sender would wait for an ack that never comes.
+  static const window = 16384;
 
+  static const _cancelText = 'Update cancelled. The light keeps its current firmware.';
   bool _cancelled = false;
-  void cancel() => _cancelled = true;
+  final _cancel = Completer<void>();
+
+  /// Stops the update at the next step, also while waiting for the light.
+  void cancel() {
+    _cancelled = true;
+    if (!_cancel.isCompleted) _cancel.complete();
+  }
+
+  /// [f], or an [OtaException] as soon as [cancel] is called.
+  Future<T> _orCancel<T>(Future<T> f) => Future.any([
+        f,
+        _cancel.future.then<T>((_) => throw OtaException(_cancelText)),
+      ]);
 
   /// Send [image]; [progress] gets 0..1. Throws [OtaException] on failure.
   /// When it returns, the light has accepted the image and is restarting.
@@ -59,6 +75,7 @@ class OtaService {
     Future<void> waitAck(int atLeast) async {
       final until = DateTime.now().add(const Duration(seconds: 15));
       while (acked < atLeast) {
+        if (_cancelled) throw OtaException(_cancelText);
         if (failed != null) throw OtaException(failed!);
         if (DateTime.now().isAfter(until)) throw TimeoutException('ack');
         await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -69,14 +86,11 @@ class OtaService {
       final sha = sha256.convert(image).toString();
       final ready = expect((m) => m['ota'] == 'ready', const Duration(seconds: 20));
       await link.write(LcUuids.otaCtrl, Protocol.encode(Protocol.otaBegin(image.length, sha, version)));
-      final chunk = ((await ready)['chunk'] as num).toInt().clamp(16, 508);
+      final chunk = ((await _orCancel(ready))['chunk'] as num).toInt().clamp(16, 508);
 
       var off = 0;
       while (off < image.length) {
-        if (_cancelled) {
-          await link.write(LcUuids.otaCtrl, Protocol.encode(Protocol.otaAbort()));
-          throw OtaException('Update cancelled. The light keeps its current firmware.');
-        }
+        if (_cancelled) throw OtaException(_cancelText); // the abort is sent below
         if (off - acked >= window) {
           await waitAck(off - window + 1); // flow control: let the device catch up
           continue;
@@ -89,7 +103,7 @@ class OtaService {
       await waitAck(image.length);
       final ok = expect((m) => m['ota'] == 'ok', const Duration(seconds: 30));
       await link.write(LcUuids.otaCtrl, Protocol.encode(Protocol.otaEnd()));
-      await ok;
+      await _orCancel(ok);
       finished = true;
     } on TimeoutException {
       throw OtaException('The light stopped answering. It keeps its current firmware. Try again closer to it.');

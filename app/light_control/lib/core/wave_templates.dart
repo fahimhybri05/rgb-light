@@ -8,8 +8,9 @@ class WaveTemplate {
   final String detail;
   final WaveProgram wave;
   final bool builtIn;
+  final String group; // one of [kTemplateGroups], for built-in ones
 
-  const WaveTemplate({required this.id, required this.name, this.detail = '', required this.wave, this.builtIn = false});
+  const WaveTemplate({required this.id, required this.name, this.detail = '', required this.wave, this.builtIn = false, this.group = ''});
 
   /// [detail] with its times, written `{minutes}`, in the app's clock format.
   String get detailText => detail.replaceAllMapped(RegExp(r'\{(\d+)\}'), (m) => hhmm(int.parse(m[1]!)));
@@ -23,247 +24,223 @@ class WaveTemplate {
       );
 }
 
-const _warm = 0xFF8A3D;
-const _amber = 0xFFB066;
-const _white = 0xFFF2E0;
-const _cool = 0xDDE8FF;
-const _dusk = 0x6A3DFF;
-const _night = 0x1A2A8C;
-const _teal = 0x00C2A8;
-const _green = 0x2BE07A;
-const _violet = 0x8E4DFF;
-const _sea = 0x0077FF;
+// Colors, for RGB aquarium lights
+const _plant = 0xFFE2F0; // white with extra red and blue, what plants use most
+const _red = 0xFF9CC8; // pink: brings out red plants
+const _day = 0xFFF4E8; // neutral daylight
+const _cool = 0xE6EEFF; // cool white
+const _dawn = 0xFF9A55; // sunrise orange
+const _dusk = 0xFF7040; // sunset
+const _moon = 0x2038D0; // moonlight blue
+const _actinic = 0x3048FF; // reef blue
+const _tannin = 0xFFB45A; // blackwater amber
+const _storm = 0x8AA0C8; // grey-blue under clouds
 
-// sun-anchored points: offsets from sunrise or sunset
 const _rise = WaveAnchor.sunrise;
 const _set = WaveAnchor.sunset;
-const _smooth = WaveStyle.smooth;
-const _line = WaveStyle.linear;
-const _hold = WaveStyle.hold;
 
-/// Built-in shapes. Applying one replaces the points and pulses being edited.
-const kWaveTemplates = [
+int _t(int h, [int m = 0]) => h * 3600 + m * 60;
+
+/// Groups shown in the wave editor, in order.
+const kTemplateGroups = ['Planted tanks', 'Fish tanks', 'Reef and special'];
+
+/// Built-in shapes for aquariums. Every day has a slow dawn and dusk (fish
+/// startle at a light that switches on at once), and planted-tank days are
+/// kept to 6-8 hours, the usual advice against algae. Applying one replaces
+/// the points and pulses being edited.
+final kWaveTemplates = [
+  // ---------- planted ----------
   WaveTemplate(
-    id: 'daylight',
-    name: 'Daylight',
-    detail: 'Dim at night, full from mid-morning to afternoon',
+    id: 'aq-low-tech',
+    group: 'Planted tanks',
+    name: 'Low-tech planted',
+    detail: 'No CO₂: 6 hours at 60 %, {690} to {1020}',
     builtIn: true,
-    wave: WaveProgram(curveOn: true, points: WaveProgram.daylightPoints, pulses: [WavePulse(on: false)]),
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(_t(10, 30), 0, _dawn),
+      WavePoint(_t(11, 30), 60, _plant),
+      WavePoint(_t(17), 60, _plant),
+      WavePoint(_t(18), 0, _dusk),
+    ]),
   ),
   WaveTemplate(
-    id: 'sun',
-    name: 'Sunrise to sunset',
-    detail: 'Deep blue night, orange dawn, white noon, violet dusk',
+    id: 'aq-co2',
+    group: 'Planted tanks',
+    name: 'High-tech CO₂',
+    detail: 'Full power for 8 hours, {630} to {1080}. Start CO₂ an hour before.',
     builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(0, 2, _night),
-        WavePoint(5 * 3600 + 45 * 60, 2, _night),
-        WavePoint(6 * 3600 + 30 * 60, 35, _warm),
-        WavePoint(8 * 3600, 80, _amber),
-        WavePoint(12 * 3600, 100, _white),
-        WavePoint(17 * 3600, 90, _white),
-        WavePoint(19 * 3600, 55, _warm),
-        WavePoint(20 * 3600 + 30 * 60, 25, _dusk),
-        WavePoint(22 * 3600, 4, _night),
-      ],
-      pulses: [WavePulse(on: false)],
-    ),
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(_t(9, 30), 0, _dawn),
+      WavePoint(_t(10, 30), 100, _plant),
+      WavePoint(_t(18), 100, _plant),
+      WavePoint(_t(19), 0, _dusk),
+    ]),
   ),
   WaveTemplate(
-    id: 'wake',
-    name: 'Sleep and wake',
-    detail: 'Off overnight, warm light fades up from {390}',
+    id: 'aq-siesta',
+    group: 'Planted tanks',
+    name: 'Siesta',
+    detail: 'Two 4-hour periods with a 3-hour break, to hold back algae',
     builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(0, 0, _warm),
-        WavePoint(6 * 3600 + 30 * 60, 0, _warm),
-        WavePoint(7 * 3600, 60, _amber),
-        WavePoint(7 * 3600 + 30 * 60, 100, _white),
-        WavePoint(21 * 3600 + 30 * 60, 70, _amber),
-        WavePoint(22 * 3600 + 30 * 60, 10, _warm),
-        WavePoint(23 * 3600, 0, _warm),
-      ],
-      pulses: [WavePulse(on: false)],
-    ),
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(_t(9, 30), 0, _dawn),
+      WavePoint(_t(10), 80, _plant),
+      WavePoint(_t(13, 30), 80, _plant),
+      WavePoint(_t(14), 0, _dusk),
+      WavePoint(_t(17), 0, _dawn),
+      WavePoint(_t(17, 30), 80, _plant),
+      WavePoint(_t(21), 80, _plant),
+      WavePoint(_t(21, 30), 0, _dusk),
+    ]),
   ),
   WaveTemplate(
-    id: 'focus',
-    name: 'Focus hours',
-    detail: 'Bright cool white {540} to {1020}, soft otherwise',
+    id: 'aq-red-plants',
+    group: 'Planted tanks',
+    name: 'Red plants',
+    detail: 'Pink-white at 90 % for 8 hours, brings out red leaves',
     builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(8 * 3600 + 30 * 60, 20, _amber),
-        WavePoint(9 * 3600, 100, _cool),
-        WavePoint(17 * 3600, 100, _cool),
-        WavePoint(18 * 3600, 40, _amber),
-        WavePoint(23 * 3600, 10, _warm),
-      ],
-      pulses: [WavePulse(on: false)],
-    ),
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(_t(9, 30), 0, _dawn),
+      WavePoint(_t(10, 30), 90, _red),
+      WavePoint(_t(18), 90, _red),
+      WavePoint(_t(19), 0, _dusk),
+    ]),
   ),
   WaveTemplate(
-    id: 'candle',
-    name: 'Candle evening',
-    detail: 'Warm and low after sunset, with a gentle flicker',
+    id: 'aq-new-tank',
+    group: 'Planted tanks',
+    name: 'New tank',
+    detail: 'Short 5-hour day at half power while the tank cycles',
     builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(17 * 3600, 90, _white),
-        WavePoint(18 * 3600 + 30 * 60, 45, _amber),
-        WavePoint(20 * 3600, 30, _warm),
-        WavePoint(23 * 3600 + 30 * 60, 8, _warm),
-      ],
-      pulses: [WavePulse(start: 18 * 3600, end: 23 * 3600 + 1800, low: 78, high: 100, periodMs: 1500)],
-    ),
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(_t(12, 30), 0, _dawn),
+      WavePoint(_t(13), 50, _plant),
+      WavePoint(_t(18), 50, _plant),
+      WavePoint(_t(18, 30), 0, _dusk),
+    ]),
+  ),
+  // ---------- fish ----------
+  WaveTemplate(
+    id: 'aq-community',
+    group: 'Fish tanks',
+    name: 'Community tank',
+    detail: 'Dawn from {420}, daylight, dusk into blue moonlight at {1260}',
+    builtIn: true,
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(0, 3, _moon),
+      WavePoint(_t(7), 3, _moon),
+      WavePoint(_t(8), 30, _dawn),
+      WavePoint(_t(9), 85, _day),
+      WavePoint(_t(19), 85, _day),
+      WavePoint(_t(20), 30, _dusk),
+      WavePoint(_t(21), 3, _moon),
+    ]),
   ),
   WaveTemplate(
-    id: 'breathe',
-    name: 'Slow breathing',
-    detail: 'Calm 6-second breaths in the evening, brightness unchanged by day',
+    id: 'aq-shrimp',
+    group: 'Fish tanks',
+    name: 'Shrimp and nano',
+    detail: 'Gentle 7-hour day at 45 %, kind to shrimp and small tanks',
     builtIn: true,
-    wave: WaveProgram(
-      points: WaveProgram.daylightPoints,
-      pulses: [WavePulse(start: 20 * 3600, end: 23 * 3600, low: 15, high: 100, periodMs: 6000)],
-    ),
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(_t(9), 0, _dawn),
+      WavePoint(_t(10), 45, _day),
+      WavePoint(_t(17), 45, _day),
+      WavePoint(_t(18), 0, _dusk),
+    ]),
   ),
   WaveTemplate(
-    id: 'follow-sun',
+    id: 'aq-blackwater',
+    group: 'Fish tanks',
+    name: 'Blackwater',
+    detail: 'Soft amber at 45 %, like a shaded Amazon stream',
+    builtIn: true,
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(_t(8), 0, _dusk),
+      WavePoint(_t(9, 30), 45, _tannin),
+      WavePoint(_t(18, 30), 45, _tannin),
+      WavePoint(_t(20), 0, _dusk),
+    ]),
+  ),
+  WaveTemplate(
+    id: 'aq-cichlid',
+    group: 'Fish tanks',
+    name: 'African cichlids',
+    detail: 'Bright cool white for rocky lake tanks, {540} to {1140}',
+    builtIn: true,
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(_t(8), 0, _dawn),
+      WavePoint(_t(9), 100, _cool),
+      WavePoint(_t(19), 100, _cool),
+      WavePoint(_t(20), 0, _dusk),
+    ]),
+  ),
+  WaveTemplate(
+    id: 'aq-night',
+    group: 'Fish tanks',
+    name: 'Night viewing',
+    detail: 'Blue evening light {1200} to {1410} to watch catfish and loaches',
+    builtIn: true,
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(_t(8), 0, _dawn),
+      WavePoint(_t(9), 80, _day),
+      WavePoint(_t(19), 80, _day),
+      WavePoint(_t(20), 15, _moon),
+      WavePoint(_t(23, 30), 10, _moon),
+      WavePoint(_t(23, 50), 0, _moon),
+    ]),
+  ),
+  // ---------- reef and special ----------
+  WaveTemplate(
+    id: 'aq-reef',
+    group: 'Reef and special',
+    name: 'Reef blue',
+    detail: 'Blue mornings and evenings, white midday, moonlight at night',
+    builtIn: true,
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(0, 2, _moon),
+      WavePoint(_t(8), 2, _moon),
+      WavePoint(_t(9), 40, _actinic),
+      WavePoint(_t(11), 100, _cool),
+      WavePoint(_t(17), 100, _cool),
+      WavePoint(_t(19), 40, _actinic),
+      WavePoint(_t(20, 30), 2, _moon),
+    ]),
+  ),
+  WaveTemplate(
+    id: 'aq-sun',
+    group: 'Reef and special',
     name: 'Follow the sun',
-    detail: 'Brightens from just before sunrise, warms and dims after sunset',
+    detail: 'Rises and sets with the real sun: long days in summer, short in winter',
     builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(-30 * 60, 4, _warm, _rise),
-        WavePoint(60 * 60, 70, _amber, _rise),
-        WavePoint(3 * 3600, 100, _white, _rise),
-        WavePoint(-2 * 3600, 100, _white, _set),
-        WavePoint(0, 55, _amber, _set),
-        WavePoint(2 * 3600, 18, _warm, _set),
-        WavePoint(23 * 3600 + 30 * 60, 3, _night),
-      ],
-      pulses: [WavePulse(on: false)],
-    ),
+    wave: WaveProgram(curveOn: true, colorOn: true, points: [
+      WavePoint(-30 * 60, 0, _dawn, _rise),
+      WavePoint(60 * 60, 80, _day, _rise),
+      WavePoint(-60 * 60, 80, _day, _set),
+      WavePoint(30 * 60, 3, _moon, _set),
+      WavePoint(_t(23, 30), 0, _moon),
+    ]),
   ),
   WaveTemplate(
-    id: 'sun-alarm',
-    name: 'Wake with the sun',
-    detail: 'A 45-minute straight rise ending at sunrise, then daylight',
+    id: 'aq-storm',
+    group: 'Reef and special',
+    name: 'Afternoon storm',
+    detail: 'Daylight with a 45-minute storm and lightning from {900}',
     builtIn: true,
     wave: WaveProgram(
       curveOn: true,
       colorOn: true,
       points: [
-        WavePoint(-45 * 60, 0, _warm, _rise, _line),
-        WavePoint(-15 * 60, 45, _amber, _rise, _line),
-        WavePoint(0, 85, _white, _rise),
-        WavePoint(2 * 3600, 100, _cool, _rise),
-        WavePoint(-60 * 60, 90, _white, _set),
-        WavePoint(90 * 60, 25, _warm, _set),
-        WavePoint(22 * 3600 + 30 * 60, 0, _warm),
+        WavePoint(_t(8), 0, _dawn),
+        WavePoint(_t(9), 85, _day),
+        WavePoint(_t(14, 45), 85, _day),
+        WavePoint(_t(15), 30, _storm),
+        WavePoint(_t(15, 45), 30, _storm),
+        WavePoint(_t(16), 85, _day),
+        WavePoint(_t(19), 85, _day),
+        WavePoint(_t(20), 0, _dusk),
       ],
-      pulses: [WavePulse(on: false)],
-    ),
-  ),
-  WaveTemplate(
-    id: 'steps',
-    name: 'Three steps',
-    detail: 'Fixed levels that switch at set times: day, evening, night',
-    builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(7 * 3600, 100, _white, WaveAnchor.clock, _hold),
-        WavePoint(20 * 3600, 45, _amber, WaveAnchor.clock, _hold),
-        WavePoint(22 * 3600 + 30 * 60, 6, _warm, WaveAnchor.clock, _hold),
-      ],
-      pulses: [WavePulse(on: false)],
-    ),
-  ),
-  WaveTemplate(
-    id: 'fireplace',
-    name: 'Fireplace',
-    detail: 'Flickering warm light from {1080} to midnight',
-    builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(8 * 3600, 100, _white),
-        WavePoint(17 * 3600, 90, _white),
-        WavePoint(18 * 3600, 60, _warm),
-        WavePoint(23 * 3600 + 45 * 60, 30, _warm),
-      ],
-      pulses: [WavePulse(shape: PulseShape.candle, start: 18 * 3600, end: 0, low: 55, high: 100, periodMs: 700)],
-    ),
-  ),
-  WaveTemplate(
-    id: 'aurora',
-    name: 'Aurora',
-    detail: 'Green, teal and violet drifting through the evening',
-    builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(7 * 3600, 100, _white),
-        WavePoint(18 * 3600, 90, _white, WaveAnchor.clock, _smooth),
-        WavePoint(19 * 3600, 70, _green),
-        WavePoint(20 * 3600, 60, _teal),
-        WavePoint(21 * 3600, 55, _violet),
-        WavePoint(22 * 3600, 45, _green),
-        WavePoint(23 * 3600, 20, _violet),
-        WavePoint(23 * 3600 + 50 * 60, 2, _night),
-      ],
-      pulses: [WavePulse(shape: PulseShape.triangle, start: 19 * 3600, end: 23 * 3600, low: 70, high: 100, periodMs: 20 * 60 * 1000)],
-    ),
-  ),
-  WaveTemplate(
-    id: 'ocean',
-    name: 'Ocean',
-    detail: 'Deep blue swell, slow 10-second waves all evening',
-    builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(7 * 3600, 100, _cool),
-        WavePoint(18 * 3600, 80, _cool),
-        WavePoint(19 * 3600, 60, _sea),
-        WavePoint(22 * 3600, 35, _teal),
-        WavePoint(23 * 3600 + 30 * 60, 5, _night),
-      ],
-      pulses: [WavePulse(start: 19 * 3600, end: 23 * 3600 + 30 * 60, low: 55, high: 100, periodMs: 10000)],
-    ),
-  ),
-  WaveTemplate(
-    id: 'wind-down',
-    name: 'Wind-down beat',
-    detail: 'A slow heartbeat at bedtime, 50 beats a minute, then dark',
-    builtIn: true,
-    wave: WaveProgram(
-      curveOn: true,
-      colorOn: true,
-      points: [
-        WavePoint(7 * 3600, 100, _white),
-        WavePoint(20 * 3600, 70, _amber),
-        WavePoint(22 * 3600, 25, _warm),
-        WavePoint(23 * 3600, 0, _warm),
-      ],
-      pulses: [WavePulse(shape: PulseShape.heartbeat, start: 22 * 3600, end: 23 * 3600, low: 35, high: 100, periodMs: 1200)],
+      pulses: [WavePulse(shape: PulseShape.heartbeat, start: _t(15), end: _t(15, 45), low: 30, high: 100, periodMs: 7000)],
     ),
   ),
 ];
