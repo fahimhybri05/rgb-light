@@ -3,7 +3,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define FW_VERSION    "2.2.2"
+#define FW_VERSION    "2.2.3"
 #define PROTO_VERSION 4
 
 // ---------- LEDs ----------

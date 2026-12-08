@@ -54,7 +54,7 @@ For a release build, set up signing in `android/app/build.gradle.kts`; the templ
 
 The OTA screen offers the firmware shipped in `assets/firmware/`:
 - `light_control.bin`: copy of `firmware/build/light_control.ino.bin`
-- `version.json`: `{"version":"2.2.0"}`, which must match `FW_VERSION` in `firmware/light_control/config.h`
+- `version.json`: `{"version":"2.2.3"}`, which must match `FW_VERSION` in `firmware/light_control/config.h`
 
 After a firmware change, rebuild the firmware, copy the `.bin`, update `version.json` and rebuild the app.
 

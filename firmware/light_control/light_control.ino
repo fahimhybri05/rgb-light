@@ -71,6 +71,11 @@ void setup() {
   loadWave();
   bleBegin();
   applyLeds();              // restore saved color
+  // Watchdog on loop(): if it stops running for 5 s (a hang), the chip restarts.
+  // A restart keeps the clock (only a power cut loses it), so the wave and
+  // schedule carry on; "info" then reports the reset as "Task Watchdog".
+  // Nothing in loop() blocks that long: OTA flash work runs in the BLE task.
+  enableLoopWDT();
 }
 
 // A new image is kept once it has run this long with BLE up (see otaMarkValid)

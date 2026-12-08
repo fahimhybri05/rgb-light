@@ -236,6 +236,7 @@ Only one OTA can run at a time. Normal commands keep working during an OTA.
 |---|---|---|
 | 1 | 2.0.0 | First BLE protocol |
 | 2 | 2.1.0 | Free-point wave on its own `wave` characteristic (48 points to the second, colors, 4 pulses of 0.5 s to 12 h); `preview` op; `wq` and `wc` in `state`; `wave` left out of `config` |
+| 4 | 2.2.3 | No protocol change: watchdog restarts the light if its main loop hangs |
 | 4 | 2.2.2 | "Needs time" bit in the advertisement's byte 3 |
 | 4 | 2.2.1 | `feed` op and `fd` in `state`; `dim` op and `dim` in `config`; moon flag in the wave header and `moon` in `info` |
 | 3 | 2.2.0 | Weekday waves: 3 slots (`wave1`, `wave2`), wave format 2 with days, sunrise/sunset points, point styles and pulse shapes; date and time zone in `time`; `loc` op and `loc` in `config`; `ws` in `state`; `date`, `wd`, `tz`, `sun`, `loc` in `info`; CIE lightness and 13-bit PWM |

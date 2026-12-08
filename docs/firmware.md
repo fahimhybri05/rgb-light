@@ -1,6 +1,6 @@
 # Light Control firmware (ESP32-C3, BLE)
 
-Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.2.2, protocol 4.
+Sketch: [`firmware/light_control/`](../firmware/light_control/). Version 2.2.3, protocol 4.
 
 The firmware drives one RGB LED and is controlled over **Bluetooth Low Energy** by the Light Control app. It replaces the Wi-Fi version ([firmware-wifi.md](firmware-wifi.md), `esp_32.ino`). The light features are the same and the code for them was moved over unchanged: color, brightness, power, per-channel mix, 4 presets, daily schedule, clock, and the light wave (daylight curve and breathing pulse).
 
@@ -95,7 +95,7 @@ On this machine, `arduino-cli` is at `~/development/arduino/arduino-cli`.
 
 1. Flash the board and power it. The serial log shows:
    ```
-   Light Control 2.2.1, ESP32-C3, build ..., reset: Power On
+   Light Control 2.2.3, ESP32-C3, build ..., reset: Power On
    BLE "Light-1A2B" advertising, MAC a0:b1:c2:d3:1a:2b, passkey 123456
    ```
 2. In the app, tap **Add a light**, pick `Light-1A2B` and enter PIN **123456**.
@@ -124,7 +124,8 @@ A board that ran the Wi-Fi firmware keeps its color, presets, schedule and light
 4. Loads the state, then the time zone and location (`clockBegin()`), then the waves.
 5. Starts BLE.
 6. Restores the saved color.
-7. (Then, in `loop()`: once the board has run for 15 s with BLE up, `otaMarkValid()` confirms a new OTA image, so the bootloader keeps it.)
+7. Turns on the watchdog for `loop()` (`enableLoopWDT()`, 2.2.3).
+8. (Then, in `loop()`: once the board has run for 15 s with BLE up, `otaMarkValid()` confirms a new OTA image, so the bootloader keeps it.)
 
 `loop()` runs, every 1 ms:
 - `bleTick()`: runs queued commands and sends notifications
@@ -136,6 +137,8 @@ A board that ran the Wi-Fi firmware keeps its color, presets, schedule and light
 - `otaTick()`
 
 All light state is changed from `loop()` only. BLE callbacks queue the commands, and `loop()` runs them.
+
+**Watchdog (2.2.3).** If `loop()` stops running for 5 s (a hang), the task watchdog restarts the chip. A restart keeps the clock (only a power cut loses it), so the wave and schedule carry on, and `info` reports the reset as `Task Watchdog`. Nothing in `loop()` blocks that long: OTA flash writes run in the BLE host task. The Arduino core leaves this watchdog off unless the sketch turns it on.
 
 ### `config.h`
 
@@ -342,7 +345,7 @@ The `factory` command from the app resets the settings and the name only. The pa
 - MAC
 - connected phones
 
-Reset reasons: `Exception/panic` or a watchdog means a program fault. `Brownout` or `Power On` points to the supply.
+Reset reasons: `Exception/panic` or a watchdog (`Task Watchdog`: `loop()` hung for 5 s) means a program fault. `Brownout` or `Power On` points to the supply.
 
 ## Limits
 
