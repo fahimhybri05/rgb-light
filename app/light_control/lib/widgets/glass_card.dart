@@ -30,12 +30,31 @@ class GlassCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Lc.of(context);
     final br = BorderRadius.circular(radius);
+    final baseColor = tint ?? p.surface;
+    final topRim = p.isDark
+        ? Color.alphaBlend(Colors.white.withValues(alpha: 0.035), baseColor)
+        : Color.alphaBlend(Colors.white.withValues(alpha: 0.45), baseColor);
+
     Widget box = Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: tint ?? p.surface,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: const [0.0, 0.42, 1.0],
+          colors: [topRim, baseColor, baseColor],
+        ),
         borderRadius: br,
         border: border ?? Border.all(color: p.border, width: 1),
+        boxShadow: p.isDark
+            ? null
+            : const [
+                BoxShadow(
+                  color: Color(0x0E121026),
+                  blurRadius: 18,
+                  offset: Offset(0, 6),
+                ),
+              ],
       ),
       child: child,
     );
@@ -178,38 +197,52 @@ class FloatingNavPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Lc.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 360;
+    final hPad = compact ? Lc.s3 : Lc.s4;
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(Lc.s4, 0, Lc.s4, Lc.s3),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(Lc.rPill),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: Container(
-              height: 64,
-              padding: const EdgeInsets.symmetric(horizontal: Lc.s2, vertical: 6),
-              decoration: BoxDecoration(
-                color: p.surfaceSolid.withValues(alpha: p.isDark ? 0.82 : 0.88),
-                borderRadius: BorderRadius.circular(Lc.rPill),
-                border: Border.all(color: p.border, width: 1),
+        padding: EdgeInsets.fromLTRB(hPad, 0, hPad, Lc.s3),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Lc.rPill),
+            boxShadow: [
+              BoxShadow(
+                color: p.isDark ? const Color(0x66000000) : const Color(0x16121026),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
               ),
-              child: Row(
-                children: [
-                  for (var i = 0; i < items.length; i++)
-                    Expanded(
-                      child: _NavPillItem(
-                        icon: items[i].icon,
-                        activeIcon: items[i].activeIcon,
-                        label: items[i].label,
-                        selected: i == selectedIndex,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          onSelect(i);
-                        },
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(Lc.rPill),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+              child: Container(
+                height: compact ? 60 : 64,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                decoration: BoxDecoration(
+                  color: p.surfaceSolid.withValues(alpha: p.isDark ? 0.82 : 0.88),
+                  borderRadius: BorderRadius.circular(Lc.rPill),
+                  border: Border.all(color: p.border, width: 1),
+                ),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < items.length; i++)
+                      Expanded(
+                        child: _NavPillItem(
+                          icon: items[i].icon,
+                          activeIcon: items[i].activeIcon,
+                          label: items[i].label,
+                          selected: i == selectedIndex,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            onSelect(i);
+                          },
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -256,15 +289,20 @@ class _NavPillItem extends StatelessWidget {
               color: selected ? p.brand : p.textSecondary,
             ),
             const SizedBox(height: 2),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: Lc.body,
-                fontSize: 11,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-                color: selected ? p.textPrimary : p.textSecondary,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontFamily: Lc.body,
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                    color: selected ? p.textPrimary : p.textSecondary,
+                  ),
+                ),
               ),
             ),
           ],

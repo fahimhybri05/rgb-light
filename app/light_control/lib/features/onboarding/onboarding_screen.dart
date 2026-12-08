@@ -5,6 +5,7 @@ import '../../app_scope.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/lc_logo.dart';
 import '../../widgets/light_orb.dart';
 import '../scan/scan_screen.dart';
 
@@ -98,7 +99,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            LightOrb(color: item.color, on: true, brightness: 92, glow: 1.0, size: 156),
+                            if (i == 0)
+                              const LcLoader(size: 156)
+                            else
+                              LightOrb(color: item.color, on: true, brightness: 92, glow: 1.0, size: 156),
                             const SizedBox(height: Lc.s7),
                             Text(
                               item.title,

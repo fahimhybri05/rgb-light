@@ -12,6 +12,7 @@ import '../../models/device_info.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
+import '../../widgets/lc_logo.dart';
 
 /// Firmware shipped inside the app: assets/firmware/light_control.bin plus
 /// version.json ({"version":"2.0.0"}). Missing when the app was built without it.
@@ -133,6 +134,7 @@ class _OtaScreenState extends State<OtaScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final conn = AppScope.of(context).lights.of(widget.lightId);
     final current = conn.info?.fw ?? '?';
     final newer = _bundled != null && _image == _bundled!.bytes && compareVersions(_bundled!.version, current) > 0;
@@ -145,11 +147,11 @@ class _OtaScreenState extends State<OtaScreen> {
           children: [
             Panel(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text('Installed: $current', style: LcText.body),
+                Text('Installed: $current', style: LcText.body.copyWith(color: p.textPrimary)),
                 const SizedBox(height: Lc.s1),
-                Text(_image == null ? 'No firmware chosen' : 'New: $_version ($_source)', style: LcText.body),
+                Text(_image == null ? 'No firmware chosen' : 'New: $_version ($_source)', style: LcText.body.copyWith(color: p.textPrimary)),
                 if (_bundled != null && _image == _bundled!.bytes && !newer)
-                  Text('This light already has this version or newer.', style: LcText.small),
+                  Text('This light already has this version or newer.', style: LcText.small.copyWith(color: p.textSecondary)),
                 const SizedBox(height: Lc.s3),
                 if (_phase == _Phase.choose)
                   OutlinedButton(onPressed: _pick, child: const Text('Choose a .bin file')),
@@ -157,14 +159,29 @@ class _OtaScreenState extends State<OtaScreen> {
             ),
             const SizedBox(height: Lc.s4),
             if (_phase == _Phase.sending) ...[
-              LinearProgressIndicator(value: _progress, minHeight: 10, borderRadius: BorderRadius.circular(5)),
-              const SizedBox(height: Lc.s2),
-              Text('${(_progress * 100).round()}% sent. Keep the phone near the light and this screen open.', style: LcText.small),
-              const SizedBox(height: Lc.s4),
-              OutlinedButton(onPressed: () => _ota?.cancel(), child: const Text('Cancel update')),
+              Panel(
+                child: Column(
+                  children: [
+                    LcLoader(size: 84, progress: _progress),
+                    const SizedBox(height: Lc.s3),
+                    Text('${(_progress * 100).round()}%', style: LcText.title.copyWith(color: p.textPrimary)),
+                    const SizedBox(height: Lc.s3),
+                    LinearProgressIndicator(value: _progress, minHeight: 8, borderRadius: BorderRadius.circular(4)),
+                    const SizedBox(height: Lc.s3),
+                    Text(
+                      'Sending firmware over Bluetooth. Keep your phone near the light and this screen open.',
+                      textAlign: TextAlign.center,
+                      style: LcText.small.copyWith(color: p.textSecondary),
+                    ),
+                    const SizedBox(height: Lc.s4),
+                    OutlinedButton(onPressed: () => _ota?.cancel(), child: const Text('Cancel update')),
+                  ],
+                ),
+              ),
+              const SizedBox(height: Lc.s3),
             ],
             if (_message != null)
-              Text(_message!, style: LcText.body.copyWith(color: _phase == _Phase.failed ? Lc.ember : Lc.moon)),
+              Text(_message!, style: LcText.body.copyWith(color: _phase == _Phase.failed ? p.danger : p.textPrimary)),
             if (_phase == _Phase.choose) ...[
               Text('Takes 2 to 4 minutes. The light keeps working until it restarts at the end. '
                   'If anything goes wrong, it keeps its current firmware.',

@@ -8,6 +8,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/lc_logo.dart';
 import '../../widgets/light_orb.dart';
 
 /// Saved looks for several lights. A scene stores, for each light, power,
@@ -39,6 +40,7 @@ class ScenesScreen extends StatelessWidget {
             ),
             if (scenes.isEmpty)
               const EmptyState(
+                icon: Icons.auto_awesome_rounded,
                 title: 'No scenes yet',
                 body: 'Set your lights the way you like them, then save the look as a scene. '
                     'One tap brings it back.',
@@ -69,32 +71,51 @@ class ScenesScreen extends StatelessWidget {
       builder: (c) => StatefulBuilder(
         builder: (c, set) {
           final p = Lc.of(c);
-          return Padding(
-            padding: EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, MediaQuery.of(c).viewInsets.bottom + Lc.s5),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text(update == null ? 'Save current look' : 'Update "${update.name}"', style: LcText.title.copyWith(color: p.textPrimary)),
-              const SizedBox(height: Lc.s4),
-              TextField(
-                controller: name,
-                autofocus: update == null,
-                maxLength: 24,
-                style: LcText.body.copyWith(color: p.textPrimary),
-                decoration: const InputDecoration(labelText: 'Scene name, like Evening'),
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * 0.85),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, MediaQuery.of(c).viewInsets.bottom + Lc.s4),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text(update == null ? 'Save current look' : 'Update "${update.name}"', style: LcText.title.copyWith(color: p.textPrimary)),
+                  const SizedBox(height: Lc.s4),
+                  TextField(
+                    controller: name,
+                    autofocus: update == null,
+                    maxLength: 24,
+                    style: LcText.body.copyWith(color: p.textPrimary),
+                    decoration: const InputDecoration(labelText: 'Scene name, like Evening'),
+                  ),
+                  Text('Lights in this scene', style: LcText.small.copyWith(color: p.textSecondary)),
+                  const SizedBox(height: Lc.s1),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final l in online)
+                            () {
+                              final st = scope.lights.of(l.id).state!;
+                              return CheckboxListTile(
+                                value: picked.contains(l.mac),
+                                onChanged: (v) => set(() => v! ? picked.add(l.mac) : picked.remove(l.mac)),
+                                title: Text(l.name, style: LcText.body.copyWith(color: p.textPrimary)),
+                                subtitle: Text(st.on ? '${st.brightNow}%' : 'Off', style: LcText.small.copyWith(color: p.textSecondary)),
+                                secondary: LightOrb(color: st.shownColor, on: st.on, brightness: st.brightNow, glow: 0.45, size: 28),
+                                contentPadding: EdgeInsets.zero,
+                                activeColor: p.brand,
+                                checkColor: Colors.white,
+                              );
+                            }(),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: Lc.s3),
+                  FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(update == null ? 'Save scene' : 'Update scene')),
+                ]),
               ),
-              Text('Lights in this scene', style: LcText.small.copyWith(color: p.textSecondary)),
-              for (final l in online)
-                CheckboxListTile(
-                  value: picked.contains(l.mac),
-                  onChanged: (v) => set(() => v! ? picked.add(l.mac) : picked.remove(l.mac)),
-                  title: Text(l.name, style: LcText.body.copyWith(color: p.textPrimary)),
-                  secondary: CircleAvatar(radius: 10, backgroundColor: scope.lights.of(l.id).state!.shownColor),
-                  contentPadding: EdgeInsets.zero,
-                  activeColor: p.brand,
-                  checkColor: Colors.white,
-                ),
-              const SizedBox(height: Lc.s3),
-              FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(update == null ? 'Save scene' : 'Update scene')),
-            ]),
+            ),
           );
         },
       ),
@@ -184,8 +205,11 @@ class _SceneCardState extends State<_SceneCard> {
                       Expanded(
                         child: Text(widget.scene.name, style: LcText.heading.copyWith(color: p.textPrimary)),
                       ),
-                      if (_applying)
+                      if (_applying) ...[
+                        const LcLoader(size: 18),
+                        const SizedBox(width: 6),
                         Text('Applying…', style: LcText.small.copyWith(color: p.brand)),
+                      ],
                     ],
                   ),
                   const SizedBox(height: Lc.s1),

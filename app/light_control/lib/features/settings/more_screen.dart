@@ -4,6 +4,7 @@ import '../../app_scope.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
+import '../../widgets/lc_logo.dart';
 import '../transfer/transfer_screen.dart';
 import '../widget/home_widget_bridge.dart';
 
@@ -28,7 +29,21 @@ class MoreScreen extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.only(left: Lc.s1, bottom: Lc.s4),
-              child: Text('Settings', style: LcText.title.copyWith(color: p.textPrimary)),
+              child: Row(
+                children: [
+                  const LcLogo(size: 42, showTile: true),
+                  const SizedBox(width: Lc.s3),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Settings', style: LcText.title.copyWith(color: p.textPrimary)),
+                        Text('Light Control · Afterglow', style: LcText.small.copyWith(color: p.textSecondary)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
             Panel(
               title: 'Appearance',
@@ -104,7 +119,14 @@ class MoreScreen extends StatelessWidget {
             ),
             const SizedBox(height: Lc.s4),
             TextButton(
-              onPressed: () => showLicensePage(context: context, applicationName: 'Light Control'),
+              onPressed: () => showLicensePage(
+                context: context,
+                applicationName: 'Light Control',
+                applicationIcon: const Padding(
+                  padding: EdgeInsets.all(Lc.s3),
+                  child: LcLogo(size: 56, showTile: true),
+                ),
+              ),
               child: const Text('Open-source licenses'),
             ),
           ],

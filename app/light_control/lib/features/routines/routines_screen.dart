@@ -41,6 +41,7 @@ class RoutinesScreen extends StatelessWidget {
             ),
             if (lights.isEmpty)
               const EmptyState(
+                icon: Icons.schedule_rounded,
                 title: 'No lights yet',
                 body: 'Add a light first, then set up its daily schedule or daylight wave.',
               )

@@ -6,14 +6,14 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
 
 - Add lights by scanning and pairing with the light's PIN
 - Control each light, live:
-  - color (hue and saturation), brightness, power
+  - color (hue ring, sliders, Kelvin whites, atmosphere swatches), brightness, power
   - per-channel mix
-  - 4 presets
+  - 4 presets (with active indicator and scheduled-time badge)
   - daily schedule and preset times
   - light waves: up to 3 for different weekdays, points to the second or around sunrise and sunset, smooth, straight or held stretches, color fades, and pulses (breathe, ramp, candle, blink, heartbeat)
 - Many lights at once:
-  - a home grid with each light's live color
-  - groups, with group power, brightness, color and presets
+  - a home grid with each light's live color, brightness bar, and long-press quick dimming
+  - groups, with group power, brightness, color, presets, and "Same wave on all"
   - scenes: save and apply a look across lights
 - Device page:
   - rename, "find this light" (blink)
@@ -21,7 +21,7 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
   - device info
   - copy settings to other lights
   - factory reset, forget
-- **Settings & Backup:** Dark/Light/System theme, export and import settings as a JSON file
+- **Settings & Backup:** Dark/Light/System theme, 24-hour / 12-hour (AM/PM) clock display, export and import settings as a JSON file
 - **Firmware update** over Bluetooth, with the firmware image bundled in the app or picked from a file
 - **Android home-screen widget:** on, off and presets for a chosen light or group
 
@@ -37,7 +37,7 @@ Flutter app for Android and iOS: [`app/light_control/`](../../app/light_control/
 cd app/light_control
 flutter pub get
 flutter analyze          # no issues expected
-flutter test             # 51 tests
+flutter test             # 83 tests
 flutter run              # on a USB-connected phone
 flutter build apk --release
 ```
@@ -52,7 +52,7 @@ For a release build, set up signing in `android/app/build.gradle.kts`; the templ
 
 The OTA screen offers the firmware shipped in `assets/firmware/`:
 - `light_control.bin`: copy of `firmware/build/light_control.ino.bin`
-- `version.json`: `{"version":"2.0.0"}`, which must match `FW_VERSION` in `firmware/light_control/config.h`
+- `version.json`: `{"version":"2.2.0"}`, which must match `FW_VERSION` in `firmware/light_control/config.h`
 
 After a firmware change, rebuild the firmware, copy the `.bin`, update `version.json` and rebuild the app.
 
@@ -71,18 +71,20 @@ lib/
     ota_service.dart        firmware update over BLE
   core/wave_curve.dart      the wave curve, colors, pulse shapes and light output, identical to the firmware's
   core/sun.dart             sunrise and sunset, the same method as the firmware
+  core/time_format.dart     24-hour and 12-hour (AM/PM) display helpers and ThemeExtension
   core/time_zone.dart       the phone's time zone as a POSIX rule, for the light
   core/wave_templates.dart  built-in wave shapes, and the WaveTemplate model
   data/
-    store.dart              app data (lights, groups, scenes) in a JSON file
+    store.dart              app data (lights, groups, scenes, wave templates) in a JSON file
     transfer.dart           export/import file format, merge/replace
   models/                   LightState, LightConfig (+Preset, Schedule), WaveProgram, DeviceInfo,
                             KnownLight, LightGroup, Scene
   theme/                    "Afterglow" dark/light tokens and ThemeData (see design.md)
-  widgets/                  LightOrb, GlassCard, AmbientBleed, FloatingNavPill, LcSlider, WaveChart, Panel
+  widgets/                  LcLogo, LcLoader, LightOrb, GlassCard, AmbientBleed, FloatingNavPill,
+                            LcSlider, WaveChart, Panel, EmptyState
   features/
     onboarding/             3-step first-run intro and Bluetooth primer
-    home/                   floating nav pill scaffold, greeting, lights grid, light tile
+    home/                   floating nav pill scaffold, greeting + brand badge, lights grid, light tile
     scan/                   3-step radar scan, guided pair, name & group assignment
     light/                  light detail: hue ring + Hero orb, color, mix, presets, routines, device
     groups/                 group editor, group control panel
@@ -91,12 +93,12 @@ lib/
     wave/                   full-screen wave editor: weekday waves, chart, points, pulses, templates, location
     transfer/               export and import screens
     ota/                    firmware update screen
-    settings/               Settings tab (theme, backup, widget, help)
+    settings/               Settings tab (theme, time format, backup, widget, help)
     widget/                 home-screen widget bridge and background callback
-test/                       protocol, connection/manager/auto-connect, transfer/store tests
-web/                        Flutter web shell; on web the app keeps its data in memory only (not saved)
-android/app/src/main/       manifest (BLE permissions, widget), LightWidgetProvider.kt, widget layout
-ios/Runner/Info.plist       Bluetooth usage text, bluetooth-central background mode
+test/                       protocol, connection/manager/auto-connect, wave3, time format, transfer/store tests
+web/                        Flutter web shell + icons; on web the app keeps its data in memory only (not saved)
+android/app/src/main/       manifest (BLE permissions, widget, round/adaptive icons), LightWidgetProvider.kt, widget layout
+ios/Runner/                 Info.plist (Bluetooth usage text, background mode), Assets.xcassets (AppIcon)
 ```
 
 ## Packages

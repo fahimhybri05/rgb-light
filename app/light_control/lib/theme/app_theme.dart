@@ -35,7 +35,7 @@ class LcText {
   );
   static const body = TextStyle(fontFamily: Lc.body, fontSize: 15, height: 1.45);
   static const bodyStrong = TextStyle(fontFamily: Lc.body, fontSize: 15, height: 1.45, fontWeight: FontWeight.w700);
-  static const small = TextStyle(fontFamily: Lc.body, fontSize: 13, height: 1.4, color: Lc.ash);
+  static const small = TextStyle(fontFamily: Lc.body, fontSize: 13, height: 1.4);
 }
 
 ThemeData buildTheme([Brightness brightness = Brightness.dark, bool use24h = true]) {

@@ -4,6 +4,8 @@ import '../ble/light_connection.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import 'glass_card.dart';
+import 'lc_logo.dart';
+import 'light_orb.dart';
 
 /// A frosted glass panel with an optional title.
 class Panel extends StatelessWidget {
@@ -140,32 +142,83 @@ Future<String?> askText(BuildContext context, {required String title, required S
   );
 }
 
-/// Empty screens point to the next step.
+/// Empty screens point to the next step with an atmospheric orb stage.
 class EmptyState extends StatelessWidget {
   final String title;
   final String body;
   final String? action;
   final VoidCallback? onAction;
+  final IconData? icon;
+  final Color? orbColor;
+  final bool showLogo;
 
-  const EmptyState({super.key, required this.title, required this.body, this.action, this.onAction});
+  const EmptyState({
+    super.key,
+    required this.title,
+    required this.body,
+    this.action,
+    this.onAction,
+    this.icon,
+    this.orbColor,
+    this.showLogo = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final p = Lc.of(context);
-    return Padding(
-      padding: const EdgeInsets.all(Lc.s6),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: LcText.title.copyWith(color: p.textPrimary)),
-          const SizedBox(height: Lc.s3),
-          Text(body, style: LcText.body.copyWith(color: p.textSecondary)),
-          if (action != null) ...[
-            const SizedBox(height: Lc.s5),
-            FilledButton(onPressed: onAction, child: Text(action!)),
-          ],
-        ],
+    final shortScreen = MediaQuery.sizeOf(context).height < 640;
+    final c = orbColor ?? p.brand;
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: Lc.s4,
+          vertical: shortScreen ? Lc.s3 : Lc.s5,
+        ),
+        child: GlassCard(
+          padding: EdgeInsets.all(shortScreen ? Lc.s4 : Lc.s6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (showLogo)
+                LcLogo(size: shortScreen ? 68 : 88, showTile: true)
+              else
+                LightOrb(
+                  color: c,
+                  on: true,
+                  brightness: 58,
+                  glow: 0.65,
+                  size: shortScreen ? 56 : 72,
+                  child: icon == null
+                      ? null
+                      : Center(
+                          child: Icon(icon, color: Lc.onColor(c), size: shortScreen ? 24 : 28),
+                        ),
+                ),
+              SizedBox(height: shortScreen ? Lc.s3 : Lc.s5),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: LcText.title.copyWith(
+                  color: p.textPrimary,
+                  fontSize: shortScreen ? 20 : 23,
+                ),
+              ),
+              const SizedBox(height: Lc.s2),
+              Text(
+                body,
+                textAlign: TextAlign.center,
+                style: LcText.body.copyWith(color: p.textSecondary),
+              ),
+              if (action != null) ...[
+                SizedBox(height: shortScreen ? Lc.s4 : Lc.s5),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(onPressed: onAction, child: Text(action!)),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

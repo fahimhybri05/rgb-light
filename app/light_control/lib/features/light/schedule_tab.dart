@@ -7,6 +7,7 @@ import '../../models/light_config.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
+import '../../widgets/lc_logo.dart';
 
 /// Daily on/off and preset times. Edited here, sent with "Save schedule"
 /// (one write, like the web form). The light keeps the schedule itself.
@@ -123,7 +124,16 @@ class _ScheduleTabState extends State<ScheduleTab> {
         const SizedBox(height: Lc.s5),
         FilledButton(
           onPressed: _dirty && !_saving ? _save : null,
-          child: Text(_saving ? 'Saving' : 'Save schedule'),
+          child: _saving
+              ? const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    LcLoader(size: 18),
+                    SizedBox(width: Lc.s2),
+                    Text('Saving…'),
+                  ],
+                )
+              : const Text('Save schedule'),
         ),
       ],
     );

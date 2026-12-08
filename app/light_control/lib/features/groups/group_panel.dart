@@ -27,7 +27,7 @@ class _GroupPanelState extends State<GroupPanel> {
   double? _bright;
   List<String> _missed = [];
 
-  static const _swatches = [0xFFD9A8, 0xFF963C, 0xFF0000, 0x00FF00, 0x0000FF, 0xFF00FF, 0x00FFFF, 0x6A00FF];
+  static const _swatches = [0xFF9329, 0xFFB86C, 0xFFFFFF, 0xFF7A1A, 0xFF4D6D, 0x1EE67A, 0x00D8FF, 0x8B5CF6];
 
   Future<void> _all(Map<String, dynamic> Function(String) op) async {
     final scope = AppScope.of(context);

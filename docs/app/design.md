@@ -6,10 +6,10 @@ Files: `lib/theme/tokens.dart`, `lib/theme/app_theme.dart`, `lib/widgets/`.
 
 The subject is small lamps lit around a home in the evening, including grow and aquarium-style light. The app is an **atmospheric room at night**: deep midnight ink (`#0A0A12`) by default, with a **Daylight** light mode (`#F4F3FA`) selectable in Settings. Every light is a **Luminous Orb** whose color and glow spill into the surrounding canvas.
 
-- **Ambient color bleed:** Screens with active lights render a soft, large radial gradient (`AmbientBleed`) behind the top of the screen, crossfading over `450 ms` as lights change.
-- **The light is the accent:** Inside Light Detail, controls inherit `Lc.accentFrom()` from the light's own color. Where no light is in context, the brand accent is iris violet (`#8B7CFF` dark / `#6558F5` light).
-- **Frosted depth:** Cards and navigation pills use translucent glass (`GlassCard`, `FloatingNavPill`) with `1 px` hairline borders and no harsh drop shadows.
-- **One hand:** Navigation and section decks sit in floating pills at the bottom, and power toggles sit within thumb reach. Minimum touch target is `48 dp`.
+- **Ambient color bleed:** Screens with active lights (Home, Light Detail, Onboarding, Wave Editor) render a soft, large radial gradient (`AmbientBleed`) behind the top of the screen, crossfading over `450 ms` as lights change.
+- **The light is the accent:** Inside Light Detail and Wave Editor, controls inherit `Lc.accentFrom()` from the light's own color. Where no light is in context, the brand accent is iris violet (`#8B7CFF` dark / `#6558F5` light).
+- **Frosted depth:** Cards (`GlassCard`) use translucent glass with a subtle top-rim specular gradient, `1 px` hairline borders, and a soft ambient shadow in **Daylight** light mode for crisp separation over `#F4F3FA`. Bottom bars (`FloatingNavPill` and Light Detail's 5-tab deck) use `BackdropFilter` blur (`sigma 20`).
+- **One hand & mobile-first:** Navigation and section decks sit in floating pills at the bottom, power toggles sit within thumb reach, compact phones (`< 360 dp`) scale spacing/typography cleanly without clipping, and rotating a phone into landscape splits hero visuals and controls side-by-side. Minimum touch target is `48 dp`.
 
 ## Color (`LcPalette`)
 
@@ -62,10 +62,19 @@ All labels are in sentence case.
   - `hero` (`360 ms`) flies the `LightOrb` via `Hero` from Home tiles to Light Detail
   - `bleed` (`450 ms`) crossfades the ambient background glow
 
+## Brand mark, loader & launcher icons
+
+Defined in `lib/widgets/lc_logo.dart` (`LcLogo`, `LcLoader`, `LcLogoPainter`):
+
+- **Mark (`LcLogo`):** A luminous 3D glass prism sphere (Iris Violet, Warm Coral-Amber, and Lagoon Cyan caustics) enclosing a glowing white **Daylight S-Wave** filament, framed by dual broken **spectrum orbit arcs** (`#FF7A45 → #FF4D8D → #8B7CFF → #38E4FF`) and a glowing white photon node. `showTile: true` frames it inside a Midnight Ink squircle badge with a specular glass rim.
+- **Animated loader (`LcLoader`):** Animates the exact logo across all loading, connecting, pairing, scanning, saving, scene-applying, and OTA states—rotating the spectrum orbit and photon node, breathing the prism core, and flowing the wave filament. Passing `progress` (`0.0..1.0`) switches the outer ring to a determinate spectrum progress arc (used during firmware updates). Respects system reduced-motion settings.
+- **Launcher icons:** Rendered directly from `LcLogoPainter` across Android (`mipmap-anydpi-v26` adaptive foreground/background XML + `mipmap-*` squircle and round PNGs), iOS (`AppIcon.appiconset` opaque RGB PNGs), and Web (`web/favicon.png` + `web/icons/`).
+
 ## Components (`lib/widgets/`)
 
+- **`LcLogo`, `LcLoader`** (`lc_logo.dart`): Vector brand mark and animated brand loader (indeterminate and determinate `progress`).
 - **`LightOrb`** (`light_orb.dart`): 3-layer luminous glass sphere (outer blurred halo scaled by brightness, radial glass gradient with specular highlight, subtle inner rim). Off lights render as smoky glass (`offOrb`). Supports `heroTag`.
-- **`GlassCard`, `TactilePress`, `AmbientBleed`, `FloatingNavPill`** (`glass_card.dart`): Frosted containers, scale+haptic press wrapper, radial background bleed, and the blurred floating bottom navigation pill.
+- **`GlassCard`, `TactilePress`, `AmbientBleed`, `FloatingNavPill`** (`glass_card.dart`): Directional-lit frosted containers (with Light-mode ambient shadow), scale+haptic press wrapper, radial background bleed, and blurred floating bottom navigation pill.
 - **`LcSlider`** (`lc_slider.dart`): Thick `46 dp` gradient-filled track with capsule thumb and 10 % haptic detents, built on Flutter's `Slider` for accessibility.
-- **`WaveChart`** (`wave_chart.dart`): Drag-to-edit 24-hour daylight curve matching `WaveCurve`.
-- **`Panel`, `SwitchRow`, `EmptyState`, `confirm()`, `askText()`, `toast()`** (`common.dart`): Theme-adaptive glass panels, full-row switch targets, and action-named dialogs.
+- **`WaveChart`, `WaveMini`** (`wave_chart.dart`): Pinch-to-zoom, pan-and-drag multi-point wave curve with color band, pulse windows, sun markers, and play-head matching `WaveCurve`.
+- **`Panel`, `SwitchRow`, `EmptyState`, `confirm()`, `askText()`, `toast()`** (`common.dart`): Theme-adaptive glass panels, full-row switch targets, centered frosted empty states (with `LightOrb` or `LcLogo` stage), and action-named dialogs.

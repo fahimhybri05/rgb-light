@@ -12,6 +12,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/lc_logo.dart';
 import '../../widgets/light_orb.dart';
 
 class _Found {
@@ -338,24 +339,9 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
                               scanning: _scanning,
                             ),
                             child: Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 52,
-                                    height: 52,
-                                    decoration: BoxDecoration(
-                                      color: p.surfaceSolid,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(color: p.brand.withValues(alpha: 0.5), width: 1.5),
-                                    ),
-                                    child: Icon(
-                                      _scanning ? Icons.bluetooth_searching_rounded : Icons.bluetooth_rounded,
-                                      color: p.brand,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                              child: _scanning
+                                  ? const LcLoader(size: 64)
+                                  : const LcLogo(size: 58, showTile: true),
                             ),
                           ),
                         ),
@@ -439,7 +425,7 @@ class _ScanScreenState extends State<ScanScreen> with SingleTickerProviderStateM
               ),
             ),
             if (busy)
-              const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+              const LcLoader(size: 26)
             else if (added)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: Lc.s3, vertical: Lc.s1),

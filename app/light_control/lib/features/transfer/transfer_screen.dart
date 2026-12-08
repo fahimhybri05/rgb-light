@@ -11,6 +11,7 @@ import '../../data/transfer.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
+import '../../widgets/lc_logo.dart';
 
 /// Choose what to export, then share the file (save to Files, send, ...).
 class ExportScreen extends StatefulWidget {
@@ -196,7 +197,19 @@ class _ImportScreenState extends State<ImportScreen> {
             ),
           ),
           const SizedBox(height: Lc.s5),
-          FilledButton(onPressed: _busy ? null : _import, child: Text(_busy ? 'Importing' : 'Import')),
+          FilledButton(
+            onPressed: _busy ? null : _import,
+            child: _busy
+                ? const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      LcLoader(size: 18),
+                      SizedBox(width: Lc.s2),
+                      Text('Importing…'),
+                    ],
+                  )
+                : const Text('Import'),
+          ),
         ],
       ),
     );

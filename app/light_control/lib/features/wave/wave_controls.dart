@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -45,7 +47,7 @@ class TimeEditor extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (label != null) ...[
         Text(label!, style: LcText.small.copyWith(color: p.textSecondary)),
-        const SizedBox(height: Lc.s1),
+        const SizedBox(height: 6),
       ],
       Row(children: [
         unit('Hour', h, 3600),
@@ -58,16 +60,46 @@ class TimeEditor extends StatelessWidget {
           Semantics(
             button: true,
             label: '${amPm(h)}, tap for ${h < 12 ? 'PM' : 'AM'}',
-            child: OutlinedButton(
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(52, Lc.touch),
-                padding: const EdgeInsets.symmetric(horizontal: Lc.s2),
-              ),
-              onPressed: () {
+            child: InkWell(
+              borderRadius: BorderRadius.circular(Lc.rControl),
+              onTap: () {
                 HapticFeedback.selectionClick();
                 onChanged((seconds + 12 * 3600) % 86400);
               },
-              child: Text(amPm(h), style: LcText.bodyStrong.copyWith(color: p.textPrimary)),
+              child: Container(
+                width: 48,
+                height: 112,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: p.surfaceHigh,
+                  borderRadius: BorderRadius.circular(Lc.rControl),
+                  border: Border.all(color: p.border),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'AM',
+                      style: LcText.small.copyWith(
+                        fontSize: 12,
+                        fontWeight: h < 12 ? FontWeight.w700 : FontWeight.w400,
+                        color: h < 12 ? p.brand : p.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(width: 20, height: 1, color: p.border),
+                    const SizedBox(height: 6),
+                    Text(
+                      'PM',
+                      style: LcText.small.copyWith(
+                        fontSize: 12,
+                        fontWeight: h >= 12 ? FontWeight.w700 : FontWeight.w400,
+                        color: h >= 12 ? p.brand : p.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
@@ -76,7 +108,7 @@ class TimeEditor extends StatelessWidget {
   }
 
   Widget _colon(LcPalette p) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         child: Text(':', style: LcText.title.copyWith(color: p.textSecondary)),
       );
 }
@@ -96,27 +128,39 @@ class _Unit extends StatelessWidget {
         borderRadius: BorderRadius.circular(Lc.rControl),
         border: Border.all(color: p.border),
       ),
-      child: Row(children: [
-        _RepeatButton(icon: Icons.remove_rounded, tooltip: '$name down', onTap: onMinus),
-        Expanded(
-          child: Semantics(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _RepeatButton(icon: Icons.keyboard_arrow_up_rounded, tooltip: '$name up', onTap: onPlus),
+          Divider(height: 1, thickness: 1, color: p.border),
+          Semantics(
             button: true,
             label: '$name $value. Tap to pick the time.',
             child: InkWell(
               onTap: onTapValue,
-              borderRadius: BorderRadius.circular(8),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Column(children: [
-                  Text(value, style: LcText.title.copyWith(fontSize: 20, color: p.textPrimary)),
-                  Text(name, style: LcText.small.copyWith(fontSize: 10.5, color: p.textSecondary, height: 1.1)),
-                ]),
+              child: SizedBox(
+                width: double.infinity,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(children: [
+                    Text(
+                      value,
+                      style: LcText.title.copyWith(
+                        fontSize: 21,
+                        color: p.textPrimary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    Text(name, style: LcText.small.copyWith(fontSize: 10.5, color: p.textSecondary, height: 1.1)),
+                  ]),
+                ),
               ),
             ),
           ),
-        ),
-        _RepeatButton(icon: Icons.add_rounded, tooltip: '$name up', onTap: onPlus),
-      ]),
+          Divider(height: 1, thickness: 1, color: p.border),
+          _RepeatButton(icon: Icons.keyboard_arrow_down_rounded, tooltip: '$name down', onTap: onMinus),
+        ],
+      ),
     );
   }
 }
@@ -161,9 +205,9 @@ class _RepeatButtonState extends State<_RepeatButton> {
         onLongPressEnd: (_) => _held = false,
         onLongPressCancel: () => _held = false,
         child: SizedBox(
-          width: 30,
-          height: 52,
-          child: Icon(widget.icon, size: 18, color: p.textSecondary),
+          width: double.infinity,
+          height: 36,
+          child: Center(child: Icon(widget.icon, size: 20, color: p.textSecondary)),
         ),
       ),
     );
@@ -208,10 +252,12 @@ Future<int?> pickTime(BuildContext context, int seconds) {
               ),
             ]),
           );
+      final maxDialogWidth = math.max(220.0, MediaQuery.sizeOf(context).width - 80);
       return AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         title: const Text('Time'),
         content: SizedBox(
-          width: h24 ? 280 : 320,
+          width: math.min(maxDialogWidth, h24 ? 280.0 : 320.0),
           child: Row(children: [
             if (h24)
               wheel(24, h, (v) => h = v, 'Hour')
@@ -698,16 +744,43 @@ class _PeriodEditorState extends State<PeriodEditor> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(child: Text('One cycle', style: LcText.body.copyWith(color: p.textSecondary))),
-        for (final (u, name) in [(PeriodUnit.seconds, 'Sec'), (PeriodUnit.minutes, 'Min'), (PeriodUnit.hours, 'Hour')])
-          Padding(
-            padding: const EdgeInsets.only(left: Lc.s1),
-            child: ChoiceChip(
-              label: Text(name),
-              selected: _unit == u,
-              selectedColor: widget.accent.withValues(alpha: 0.3),
-              onSelected: (_) => _setUnit(u),
-            ),
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(Lc.rPill),
+            border: Border.all(color: p.border),
           ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (u, name) in [(PeriodUnit.seconds, 'Sec'), (PeriodUnit.minutes, 'Min'), (PeriodUnit.hours, 'Hour')])
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _setUnit(u);
+                  },
+                  child: AnimatedContainer(
+                    duration: Lc.quick,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: _unit == u ? widget.accent.withValues(alpha: 0.28) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(Lc.rPill),
+                    ),
+                    child: Text(
+                      name,
+                      style: LcText.small.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: _unit == u ? FontWeight.w700 : FontWeight.w400,
+                        color: _unit == u ? p.textPrimary : p.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ]),
       const SizedBox(height: Lc.s2),
       Row(children: [

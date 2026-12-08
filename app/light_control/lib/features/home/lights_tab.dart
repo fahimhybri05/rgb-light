@@ -11,6 +11,8 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/lc_logo.dart';
+import '../../widgets/lc_slider.dart';
 import '../../widgets/light_orb.dart';
 import '../groups/group_editor.dart';
 import '../groups/group_panel.dart';
@@ -55,20 +57,36 @@ class _LightsTabState extends State<LightsTab> {
         final lights = group == null ? store.lights : scope.lights.membersOf(group);
         final lit = store.lights.where((l) => scope.lights.maybe(l.id)?.state?.on == true).length;
         final anyOnline = store.lights.any((l) => scope.lights.maybe(l.id)?.isOnline == true);
+        final anyBusy = store.lights.any((l) {
+          final st = scope.lights.maybe(l.id)?.status;
+          return st == LinkStatus.connecting || st == LinkStatus.pairing;
+        });
+
+        final screenW = MediaQuery.sizeOf(context).width;
+        final compact = screenW < 360;
 
         return CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s5, Lc.s4, Lc.s2),
+              padding: EdgeInsets.fromLTRB(compact ? Lc.s3 : Lc.s4, Lc.s5, compact ? Lc.s3 : Lc.s4, Lc.s2),
               sliver: SliverToBoxAdapter(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
+                    anyBusy
+                        ? LcLoader(size: compact ? 34 : 40)
+                        : LcLogo(size: compact ? 34 : 40, showTile: true),
+                    SizedBox(width: compact ? Lc.s2 : Lc.s3),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(_greeting(), style: LcText.title.copyWith(color: p.textPrimary)),
+                          Text(
+                            _greeting(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: LcText.title.copyWith(color: p.textPrimary, fontSize: compact ? 21 : 24),
+                          ),
                           const SizedBox(height: Lc.s1),
                           Text(
                             store.lights.isEmpty ? 'No lights added yet' : '$lit of ${store.lights.length} lights on',
@@ -136,6 +154,7 @@ class _LightsTabState extends State<LightsTab> {
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: EmptyState(
+                  showLogo: true,
                   title: 'Add your first light',
                   body: 'Power the light, keep it close to your phone, then search for it. '
                       'The PIN is 123456 until you change it.',
@@ -144,18 +163,24 @@ class _LightsTabState extends State<LightsTab> {
                 ),
               )
             else if (lights.isEmpty)
-              const SliverToBoxAdapter(
-                child: EmptyState(title: 'This group is empty', body: 'Edit the group to choose its lights.'),
+              SliverToBoxAdapter(
+                child: EmptyState(
+                  icon: Icons.workspaces_outline,
+                  title: 'This group is empty',
+                  body: 'Edit the group to choose its lights.',
+                  action: group == null ? null : 'Edit group',
+                  onAction: group == null ? null : () => showGroupEditor(context, group: group),
+                ),
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s3, Lc.s4, 112),
+                padding: EdgeInsets.fromLTRB(compact ? Lc.s3 : Lc.s4, Lc.s3, compact ? Lc.s3 : Lc.s4, 112),
                 sliver: SliverGrid.builder(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 220,
-                    mainAxisSpacing: Lc.s3,
-                    crossAxisSpacing: Lc.s3,
-                    childAspectRatio: 0.78,
+                    mainAxisSpacing: compact ? Lc.s2 : Lc.s3,
+                    crossAxisSpacing: compact ? Lc.s2 : Lc.s3,
+                    childAspectRatio: compact ? 0.75 : 0.78,
                   ),
                   itemCount: lights.length,
                   itemBuilder: (context, i) => LightTile(light: lights[i]),
@@ -310,46 +335,91 @@ class LightTile extends StatelessWidget {
   const LightTile({super.key, required this.light});
 
   void _quickMenu(BuildContext context, LightConnection conn, bool on) {
-    final p = Lc.of(context);
     showModalBottomSheet(
       context: context,
-      builder: (c) => Padding(
-        padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s5),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(light.name, style: LcText.title.copyWith(color: p.textPrimary)),
-            const SizedBox(height: Lc.s3),
-            if (conn.isOnline) ...[
-              ListTile(
-                leading: const Icon(Icons.power_settings_new_rounded),
-                title: Text(on ? 'Turn off' : 'Turn on'),
-                onTap: () {
-                  Navigator.pop(c);
-                  conn.send(Protocol.setPower(!on)).catchError((_) {});
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.flare_rounded),
-                title: const Text('Blink to identify'),
-                onTap: () {
-                  Navigator.pop(c);
-                  conn.send(Protocol.identify()).catchError((_) {});
-                },
-              ),
-            ],
-            ListTile(
-              leading: const Icon(Icons.tune_rounded),
-              title: const Text('Open light controls'),
-              onTap: () {
-                Navigator.pop(c);
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => LightScreen(lightId: light.id)));
-              },
-            ),
-          ],
-        ),
-      ),
+      builder: (c) {
+        double? dragBr;
+        return StatefulBuilder(
+          builder: (c, setSheet) => ListenableBuilder(
+            listenable: conn,
+            builder: (c, _) {
+              final p = Lc.of(c);
+              final s = conn.state;
+              final isOnline = conn.isOnline;
+              final isOn = isOnline && (s?.on ?? false);
+              final color = s?.shownColor ?? light.lastColor;
+              final br = dragBr ?? (s?.bright ?? 100).toDouble();
+              return SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(Lc.s5, 0, Lc.s5, Lc.s4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          LightOrb(color: color, on: isOn, brightness: br.round(), glow: 0.55, size: 36),
+                          const SizedBox(width: Lc.s3),
+                          Expanded(
+                            child: Text(
+                              light.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: LcText.title.copyWith(color: p.textPrimary, fontSize: 20),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (isOnline) ...[
+                        const SizedBox(height: Lc.s4),
+                        LcSlider(
+                          label: 'Brightness',
+                          value: br,
+                          colors: [p.surfaceHigh, Lc.accentFrom(color, on: true, isDark: p.isDark)],
+                          onChanged: (v) {
+                            setSheet(() => dragBr = v);
+                            if (s != null) conn.preview(s.copyWith(bright: v.round(), brightNow: v.round(), on: true));
+                            conn.send(Protocol.setBrightness(v.round()), key: 'bright').catchError((_) {});
+                          },
+                          onChangeEnd: (_) => setSheet(() => dragBr = null),
+                        ),
+                        const SizedBox(height: Lc.s2),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.power_settings_new_rounded),
+                          title: Text(isOn ? 'Turn off' : 'Turn on'),
+                          onTap: () {
+                            Navigator.pop(c);
+                            conn.send(Protocol.setPower(!isOn)).catchError((_) {});
+                          },
+                        ),
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.flare_rounded),
+                          title: const Text('Blink to identify'),
+                          onTap: () {
+                            Navigator.pop(c);
+                            conn.send(Protocol.identify()).catchError((_) {});
+                          },
+                        ),
+                      ],
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.tune_rounded),
+                        title: const Text('Open light controls'),
+                        onTap: () {
+                          Navigator.pop(c);
+                          Navigator.of(context).push(MaterialPageRoute(builder: (_) => LightScreen(lightId: light.id)));
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 
@@ -357,78 +427,101 @@ class LightTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Lc.of(context);
     final conn = AppScope.of(context).lights.of(light.id);
-    return ListenableBuilder(
-      listenable: conn,
-      builder: (context, _) {
-        final s = conn.state;
-        final online = conn.isOnline;
-        final on = online && (s?.on ?? false);
-        final color = s?.shownColor ?? light.lastColor;
-        final sub = !online
-            ? statusText(conn.status)
-            : on
-                ? '${s!.brightNow}%${s.waveActive ? ' · Wave' : ''}'
-                : 'Off';
+    return LayoutBuilder(
+      builder: (context, box) {
+        final compactTile = box.maxWidth < 156;
+        return ListenableBuilder(
+          listenable: conn,
+          builder: (context, _) {
+            final s = conn.state;
+            final online = conn.isOnline;
+            final on = online && (s?.on ?? false);
+            final color = s?.shownColor ?? light.lastColor;
+            final brightNow = s?.brightNow ?? 100;
+            final sub = !online
+                ? statusText(conn.status)
+                : on
+                    ? '$brightNow%${s!.waveActive ? ' · Wave' : ''}'
+                    : 'Off';
 
-        return Semantics(
-          button: true,
-          label: '${light.name}, $sub',
-          child: GlassCard(
-            padding: const EdgeInsets.all(Lc.s3),
-            tint: on ? color.withValues(alpha: p.isDark ? 0.10 : 0.14) : p.surface,
-            border: Border.all(
-              color: on ? color.withValues(alpha: 0.30) : p.border,
-              width: 1,
-            ),
-            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LightScreen(lightId: light.id))),
-            onLongPress: () => _quickMenu(context, conn, on),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Center(
-                    child: LightOrb(
-                      heroTag: 'orb-${light.id}',
-                      color: color,
-                      on: on,
-                      brightness: s?.brightNow ?? 100,
-                      glow: 0.72,
-                      size: 86,
-                      child: online
-                          ? null
-                          : Center(child: Icon(Icons.link_off_rounded, color: p.textSecondary, size: 22)),
-                    ),
-                  ),
+            return Semantics(
+              button: true,
+              label: '${light.name}, $sub',
+              child: GlassCard(
+                padding: EdgeInsets.all(compactTile ? 10 : Lc.s3),
+                tint: on ? color.withValues(alpha: p.isDark ? 0.11 : 0.15) : p.surface,
+                border: Border.all(
+                  color: on ? color.withValues(alpha: 0.34) : p.border,
+                  width: 1,
                 ),
-                const SizedBox(height: Lc.s2),
-                Row(
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LightScreen(lightId: light.id))),
+                onLongPress: () => _quickMenu(context, conn, on),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            light.name,
-                            style: LcText.bodyStrong.copyWith(color: p.textPrimary),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            sub,
-                            style: LcText.small.copyWith(color: on ? p.textPrimary.withValues(alpha: 0.75) : p.textSecondary),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                      child: Center(
+                        child: LightOrb(
+                          heroTag: 'orb-${light.id}',
+                          color: color,
+                          on: on,
+                          brightness: brightNow,
+                          glow: 0.72,
+                          size: compactTile ? 68 : 84,
+                          child: online
+                              ? null
+                              : Center(
+                                  child: (conn.status == LinkStatus.connecting || conn.status == LinkStatus.pairing)
+                                      ? LcLoader(size: compactTile ? 28 : 34)
+                                      : Icon(Icons.link_off_rounded, color: p.textSecondary, size: 20),
+                                ),
+                        ),
                       ),
                     ),
-                    const SizedBox(width: Lc.s1),
-                    _PowerButton(conn: conn, on: on, accent: color),
+                    const SizedBox(height: Lc.s2),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                light.name,
+                                style: LcText.bodyStrong.copyWith(color: p.textPrimary, fontSize: compactTile ? 13.5 : 15),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                sub,
+                                style: LcText.small.copyWith(
+                                  fontSize: compactTile ? 11.5 : 13,
+                                  color: on ? p.textPrimary.withValues(alpha: 0.78) : p.textSecondary,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: Lc.s1),
+                        _PowerButton(conn: conn, on: on, accent: color, compact: compactTile),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: LinearProgressIndicator(
+                        value: on ? (brightNow.clamp(0, 100) / 100.0) : 0.0,
+                        minHeight: 3,
+                        backgroundColor: p.border,
+                        color: Lc.accentFrom(color, on: on, isDark: p.isDark),
+                      ),
+                    ),
                   ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -439,20 +532,27 @@ class _PowerButton extends StatelessWidget {
   final LightConnection conn;
   final bool on;
   final Color accent;
-  const _PowerButton({required this.conn, required this.on, required this.accent});
+  final bool compact;
+  const _PowerButton({required this.conn, required this.on, required this.accent, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
     final p = Lc.of(context);
     final online = conn.isOnline;
+    final busy = conn.status == LinkStatus.connecting || conn.status == LinkStatus.pairing;
+    final sz = compact ? 38.0 : 44.0;
     return IconButton(
-      tooltip: online ? (on ? 'Turn off' : 'Turn on') : 'Connect',
+      tooltip: online ? (on ? 'Turn off' : 'Turn on') : (busy ? statusText(conn.status) : 'Connect'),
       style: IconButton.styleFrom(
         backgroundColor: on ? p.textPrimary : p.surfaceHigh,
         foregroundColor: on ? p.bg : p.textPrimary,
-        minimumSize: const Size(44, 44),
+        minimumSize: Size(sz, sz),
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
-      icon: Icon(online ? Icons.power_settings_new_rounded : Icons.refresh_rounded, size: 20),
+      icon: busy
+          ? LcLoader(size: compact ? 20 : 22)
+          : Icon(online ? Icons.power_settings_new_rounded : Icons.refresh_rounded, size: compact ? 18 : 20),
       onPressed: () async {
         HapticFeedback.lightImpact();
         try {

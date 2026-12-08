@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../widgets/common.dart';
 import '../../widgets/glass_card.dart';
+import '../../widgets/lc_logo.dart';
 import '../../widgets/light_orb.dart';
 import 'color_tab.dart';
 import 'device_tab.dart';
@@ -30,10 +32,15 @@ class LightScreen extends StatefulWidget {
   State<LightScreen> createState() => _LightScreenState();
 }
 
-class _LightScreenState extends State<LightScreen> {
+class _LightScreenState extends State<LightScreen> with SingleTickerProviderStateMixin {
   StreamSubscription<String>? _errSub;
   LightConnection? _conn;
   late int _tab = widget.initialTab.clamp(0, 4);
+  late final AnimationController _tabAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+    value: 1.0,
+  );
 
   @override
   void didChangeDependencies() {
@@ -51,6 +58,7 @@ class _LightScreenState extends State<LightScreen> {
   @override
   void dispose() {
     _errSub?.cancel();
+    _tabAnim.dispose();
     super.dispose();
   }
 
@@ -78,10 +86,38 @@ class _LightScreenState extends State<LightScreen> {
         final shown = s?.shownColor ?? light.lastColor;
         final accent = Lc.accentFrom(shown, on: on, isDark: p.isDark);
 
+        final size = MediaQuery.sizeOf(context);
+        final phoneLandscape = size.width > size.height && size.height < 520;
+        final compact = size.width < 360;
+
+        Widget contentArea() {
+          if (!online) return _Offline(conn: conn);
+          if (conn.needsAppUpdate) {
+            return const EmptyState(
+              icon: Icons.system_update_rounded,
+              title: 'Update Light Control',
+              body: 'This light runs newer firmware than this app understands. Update the app to control it.',
+            );
+          }
+          return FadeTransition(
+            opacity: CurvedAnimation(parent: _tabAnim, curve: Curves.easeOut),
+            child: IndexedStack(
+              index: _tab,
+              children: [
+                ColorTab(conn: conn, accent: accent),
+                MixTab(conn: conn),
+                PresetsTab(conn: conn),
+                _RoutinesDeck(conn: conn, accent: accent),
+                DeviceTab(conn: conn, lightId: widget.lightId),
+              ],
+            ),
+          );
+        }
+
         return Scaffold(
           extendBodyBehindAppBar: true,
           appBar: AppBar(
-            title: Text(light.name, style: LcText.heading.copyWith(color: p.textPrimary)),
+            title: Text(light.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: LcText.heading.copyWith(color: p.textPrimary)),
             actions: [
               if (online)
                 Padding(
@@ -117,29 +153,37 @@ class _LightScreenState extends State<LightScreen> {
               AmbientBleed(colors: on ? [shown] : [], intensity: on ? 1.15 : 0.4),
               SafeArea(
                 bottom: false,
-                child: Column(
-                  children: [
-                    _Hero(lightId: widget.lightId, conn: conn, fallback: light.lastColor, accent: accent),
-                    Expanded(
-                      child: !online
-                          ? _Offline(conn: conn)
-                          : conn.needsAppUpdate
-                              ? const EmptyState(
-                                  title: 'Update Light Control',
-                                  body: 'This light runs newer firmware than this app understands. Update the app to control it.')
-                              : IndexedStack(
-                                  index: _tab,
-                                  children: [
-                                    ColorTab(conn: conn, accent: accent),
-                                    MixTab(conn: conn),
-                                    PresetsTab(conn: conn),
-                                    _RoutinesDeck(conn: conn, accent: accent),
-                                    DeviceTab(conn: conn, lightId: widget.lightId),
-                                  ],
-                                ),
-                    ),
-                  ],
-                ),
+                child: phoneLandscape
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: 248,
+                            child: SingleChildScrollView(
+                              child: _Hero(
+                                lightId: widget.lightId,
+                                conn: conn,
+                                fallback: light.lastColor,
+                                accent: accent,
+                                compact: true,
+                              ),
+                            ),
+                          ),
+                          Expanded(child: contentArea()),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          _Hero(
+                            lightId: widget.lightId,
+                            conn: conn,
+                            fallback: light.lastColor,
+                            accent: accent,
+                            compact: compact,
+                          ),
+                          Expanded(child: contentArea()),
+                        ],
+                      ),
               ),
             ],
           ),
@@ -147,54 +191,79 @@ class _LightScreenState extends State<LightScreen> {
               ? SafeArea(
                   top: false,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(Lc.s3, Lc.s2, Lc.s3, Lc.s3),
-                    child: Container(
-                      height: 60,
-                      padding: const EdgeInsets.all(4),
+                    padding: EdgeInsets.fromLTRB(compact ? Lc.s2 : Lc.s3, Lc.s1, compact ? Lc.s2 : Lc.s3, Lc.s3),
+                    child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: p.surfaceSolid.withValues(alpha: p.isDark ? 0.9 : 0.94),
                         borderRadius: BorderRadius.circular(Lc.rPill),
-                        border: Border.all(color: p.border),
+                        boxShadow: [
+                          BoxShadow(
+                            color: p.isDark ? const Color(0x66000000) : const Color(0x14121026),
+                            blurRadius: 20,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
                       ),
-                      child: Row(
-                        children: [
-                          for (var i = 0; i < _sections.length; i++)
-                            Expanded(
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  setState(() => _tab = i);
-                                },
-                                child: AnimatedContainer(
-                                  duration: Lc.quick,
-                                  curve: Lc.curve,
-                                  decoration: BoxDecoration(
-                                    color: _tab == i ? accent.withValues(alpha: p.isDark ? 0.22 : 0.16) : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(Lc.rPill),
-                                  ),
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(_sections[i].$1, size: 19, color: _tab == i ? accent : p.textSecondary),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        _sections[i].$2,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontFamily: Lc.body,
-                                          fontSize: 10.5,
-                                          fontWeight: _tab == i ? FontWeight.w700 : FontWeight.w400,
-                                          color: _tab == i ? p.textPrimary : p.textSecondary,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(Lc.rPill),
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                          child: Container(
+                            height: compact ? 56 : 60,
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: p.surfaceSolid.withValues(alpha: p.isDark ? 0.84 : 0.90),
+                              borderRadius: BorderRadius.circular(Lc.rPill),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Row(
+                              children: [
+                                for (var i = 0; i < _sections.length; i++)
+                                  Expanded(
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () {
+                                        if (_tab == i) return;
+                                        HapticFeedback.selectionClick();
+                                        setState(() => _tab = i);
+                                        _tabAnim.forward(from: 0.35);
+                                      },
+                                      child: AnimatedContainer(
+                                        duration: Lc.quick,
+                                        curve: Lc.curve,
+                                        decoration: BoxDecoration(
+                                          color: _tab == i ? accent.withValues(alpha: p.isDark ? 0.22 : 0.16) : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(Lc.rPill),
+                                        ),
+                                        child: Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            Icon(_sections[i].$1, size: 19, color: _tab == i ? accent : p.textSecondary),
+                                            const SizedBox(height: 2),
+                                            Padding(
+                                              padding: const EdgeInsets.symmetric(horizontal: 2),
+                                              child: FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: Text(
+                                                  _sections[i].$2,
+                                                  maxLines: 1,
+                                                  style: TextStyle(
+                                                    fontFamily: Lc.body,
+                                                    fontSize: 10.5,
+                                                    fontWeight: _tab == i ? FontWeight.w700 : FontWeight.w400,
+                                                    color: _tab == i ? p.textPrimary : p.textSecondary,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
-                                    ],
+                                    ),
                                   ),
-                                ),
-                              ),
+                              ],
                             ),
-                        ],
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -276,12 +345,14 @@ class _Hero extends StatefulWidget {
   final LightConnection conn;
   final Color fallback;
   final Color accent;
+  final bool compact;
 
   const _Hero({
     required this.lightId,
     required this.conn,
     required this.fallback,
     required this.accent,
+    this.compact = false,
   });
 
   @override
@@ -290,11 +361,26 @@ class _Hero extends StatefulWidget {
 
 class _HeroState extends State<_Hero> {
   double? _dragHue;
+  bool _ringActive = false;
+  int _lastTick = -1;
 
-  void _updateHue(Offset local, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
+  double get _ringBox => widget.compact ? 128.0 : 152.0;
+  double get _orbBox => widget.compact ? 82.0 : 98.0;
+
+  bool _isOnRing(Offset local) {
+    final c = Offset(_ringBox / 2, _ringBox / 2);
+    return (local - c).distance >= (_orbBox / 2 + 2);
+  }
+
+  void _updateHue(Offset local) {
+    final center = Offset(_ringBox / 2, _ringBox / 2);
     final angle = math.atan2(local.dy - center.dy, local.dx - center.dx);
     final deg = ((angle * 180 / math.pi) + 360) % 360;
+    final tick = (deg / 15).floor();
+    if (tick != _lastTick) {
+      _lastTick = tick;
+      HapticFeedback.selectionClick();
+    }
     setState(() => _dragHue = deg);
     final s = widget.conn.state;
     final hsv = HSVColor.fromColor(s?.color ?? widget.fallback);
@@ -321,7 +407,7 @@ class _HeroState extends State<_Hero> {
         : s == null
             ? ''
             : !s.on
-                ? 'Off'
+                ? 'Off · tap orb to turn on'
                 : s.identifying
                     ? 'Blinking so you can find it'
                     : s.waveActive
@@ -331,17 +417,44 @@ class _HeroState extends State<_Hero> {
                             : 'On';
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Lc.s4, Lc.s1, Lc.s4, Lc.s2),
+      padding: EdgeInsets.fromLTRB(Lc.s4, Lc.s1, Lc.s4, widget.compact ? Lc.s1 : Lc.s2),
       child: Row(
         children: [
           SizedBox(
-            width: 152,
-            height: 152,
+            width: _ringBox,
+            height: _ringBox,
             child: GestureDetector(
-              onPanDown: online ? (d) => _updateHue(d.localPosition, const Size(152, 152)) : null,
-              onPanUpdate: online ? (d) => _updateHue(d.localPosition, const Size(152, 152)) : null,
-              onPanEnd: (_) => setState(() => _dragHue = null),
-              onPanCancel: () => setState(() => _dragHue = null),
+              behavior: HitTestBehavior.opaque,
+              onTapUp: online
+                  ? (d) {
+                      if (_isOnRing(d.localPosition)) {
+                        _updateHue(d.localPosition);
+                        setState(() => _dragHue = null);
+                      } else {
+                        HapticFeedback.lightImpact();
+                        widget.conn.send(Protocol.setPower(!on)).catchError((_) {});
+                      }
+                    }
+                  : null,
+              onPanStart: online
+                  ? (d) {
+                      _ringActive = _isOnRing(d.localPosition);
+                      if (_ringActive) _updateHue(d.localPosition);
+                    }
+                  : null,
+              onPanUpdate: online
+                  ? (d) {
+                      if (_ringActive) _updateHue(d.localPosition);
+                    }
+                  : null,
+              onPanEnd: (_) => setState(() {
+                _dragHue = null;
+                _ringActive = false;
+              }),
+              onPanCancel: () => setState(() {
+                _dragHue = null;
+                _ringActive = false;
+              }),
               child: CustomPaint(
                 painter: _HueRingPainter(hue: hue, active: online, borderColor: p.border),
                 child: Center(
@@ -351,13 +464,13 @@ class _HeroState extends State<_Hero> {
                     on: on,
                     brightness: s?.brightNow ?? 100,
                     glow: 0.9,
-                    size: 102,
+                    size: _orbBox,
                   ),
                 ),
               ),
             ),
           ),
-          const SizedBox(width: Lc.s4),
+          SizedBox(width: widget.compact ? Lc.s3 : Lc.s4),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -373,7 +486,13 @@ class _HeroState extends State<_Hero> {
                         crossAxisAlignment: CrossAxisAlignment.baseline,
                         textBaseline: TextBaseline.alphabetic,
                         children: [
-                          Text('$val', style: LcText.hero.copyWith(color: on ? p.textPrimary : p.textSecondary)),
+                          Text(
+                            '$val',
+                            style: LcText.hero.copyWith(
+                              fontSize: widget.compact ? 38 : 48,
+                              color: on ? p.textPrimary : p.textSecondary,
+                            ),
+                          ),
                           const SizedBox(width: 2),
                           Text('%', style: LcText.heading.copyWith(color: p.textSecondary)),
                         ],
@@ -393,12 +512,12 @@ class _HeroState extends State<_Hero> {
                     status,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: LcText.small.copyWith(color: on ? p.textPrimary : p.textSecondary),
+                    style: LcText.small.copyWith(color: on ? p.textPrimary : p.textSecondary, fontSize: widget.compact ? 12 : 13),
                   ),
                 ),
                 if (online) ...[
                   const SizedBox(height: Lc.s2),
-                  Text('Drag ring to shift hue', style: LcText.small.copyWith(fontSize: 11.5, color: p.textSecondary)),
+                  Text('Drag ring for hue · tap orb for power', style: LcText.small.copyWith(fontSize: 11.5, color: p.textSecondary)),
                 ],
               ],
             ),
@@ -419,7 +538,7 @@ class _HueRingPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final r = size.width / 2 - 9;
+    final r = size.width / 2 - 11;
     final rect = Rect.fromCircle(center: center, radius: r);
     const sweep = SweepGradient(
       colors: [
@@ -437,21 +556,29 @@ class _HueRingPainter extends CustomPainter {
       r,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 6
+        ..strokeWidth = 9.5
         ..shader = active ? sweep.createShader(rect) : null
         ..color = active ? Colors.white : borderColor,
     );
     if (active) {
       final rad = hue * math.pi / 180;
       final knob = Offset(center.dx + r * math.cos(rad), center.dy + r * math.sin(rad));
-      canvas.drawCircle(knob, 8, Paint()..color = Colors.white);
+      final hueColor = HSVColor.fromAHSV(1, hue, 1, 1).toColor();
       canvas.drawCircle(
         knob,
-        8,
+        11,
+        Paint()
+          ..color = hueColor.withValues(alpha: 0.45)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+      );
+      canvas.drawCircle(knob, 8.5, Paint()..color = Colors.white);
+      canvas.drawCircle(
+        knob,
+        8.5,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..color = HSVColor.fromAHSV(1, hue, 1, 1).toColor(),
+          ..strokeWidth = 2.5
+          ..color = hueColor,
       );
     }
   }
@@ -466,13 +593,37 @@ class _Offline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = Lc.of(context);
     final busy = conn.status != LinkStatus.offline;
+    if (busy) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(Lc.s5),
+          child: GlassCard(
+            padding: const EdgeInsets.all(Lc.s6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const LcLoader(size: 68),
+                const SizedBox(height: Lc.s4),
+                Text(statusText(conn.status), textAlign: TextAlign.center, style: LcText.title.copyWith(color: p.textPrimary, fontSize: 22)),
+                const SizedBox(height: Lc.s2),
+                Text(
+                  'Keep the light close. Your phone may ask for its PIN.',
+                  textAlign: TextAlign.center,
+                  style: LcText.body.copyWith(color: p.textSecondary),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return EmptyState(
-      title: busy ? statusText(conn.status) : 'Out of reach',
-      body: busy
-          ? 'Keep the light close. Your phone may ask for its PIN.'
-          : (conn.problem ?? 'Check the light has power and is within a few meters.'),
-      action: busy ? null : 'Connect',
+      icon: Icons.link_off_rounded,
+      title: 'Out of reach',
+      body: conn.problem ?? 'Check the light has power and is within a few meters.',
+      action: 'Connect',
       onAction: () async {
         try {
           await AppScope.of(context).lights.retryNow(conn.id);
